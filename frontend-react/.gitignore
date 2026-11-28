@@ -1,6 +1,9 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 /node_modules/
+/coverage/
 
 # React Router
 /.react-router/
