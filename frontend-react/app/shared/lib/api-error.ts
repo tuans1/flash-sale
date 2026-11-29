@@ -60,23 +60,53 @@ function kindFromStatus(status: number): ApiErrorKind {
 }
 
 // NestJS error bodies look like { statusCode, message: string | string[], error }.
-function extractMessage(body: unknown): string | undefined {
+function extractMessages(body: unknown): string[] {
   if (typeof body !== "object" || body === null || !("message" in body)) {
-    return undefined;
+    return [];
   }
 
   const { message } = body;
 
-  if (typeof message === "string" && message.trim()) return message;
+  if (typeof message === "string") return message.trim() ? [message] : [];
 
   if (Array.isArray(message)) {
-    const parts = message.filter(
-      (part): part is string => typeof part === "string",
+    return message.filter(
+      (part): part is string => typeof part === "string" && !!part.trim(),
     );
-    return parts.length ? parts.join("; ") : undefined;
   }
 
-  return undefined;
+  return [];
+}
+
+function extractMessage(body: unknown): string | undefined {
+  const messages = extractMessages(body);
+  return messages.length ? messages.join("; ") : undefined;
+}
+
+export interface ValidationErrors {
+  fieldErrors: Record<string, string[]>;
+  formErrors: string[];
+}
+
+/**
+ * Splits backend validation messages into per-field and form-level lists.
+ * The backend validation pipe prefixes issues that have a path with
+ * "<path>: " (e.g. "email: Invalid email address").
+ */
+export function getValidationErrors(error: ApiError): ValidationErrors {
+  const result: ValidationErrors = { fieldErrors: {}, formErrors: [] };
+
+  for (const message of extractMessages(error.details)) {
+    const match = /^([\w.]+): (.+)$/.exec(message);
+    if (match) {
+      const [, field, fieldMessage] = match;
+      (result.fieldErrors[field] ??= []).push(fieldMessage);
+    } else {
+      result.formErrors.push(message);
+    }
+  }
+
+  return result;
 }
 
 export function toApiError(error: unknown): ApiError {

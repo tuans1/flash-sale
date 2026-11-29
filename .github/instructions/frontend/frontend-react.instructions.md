@@ -133,4 +133,4 @@ Details: [frontend-routing](frontend-routing.instructions.md) and [frontend-api-
 - Do not introduce breaking changes without discussing them.
 - Do not write E2E tests unless explicitly requested.
 
-For initial project setup, use the `/frontend-init` prompt.
+For initial project setup, use the `/frontend-init` prompt. To implement features from an existing backend Controller, use the `/frontend-feature` prompt.
