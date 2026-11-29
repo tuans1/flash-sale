@@ -2,9 +2,9 @@
 
 This repository contains independent projects. Identify which project a task touches before planning or editing, and apply only that project's rules.
 
-| Folder | Stack | Rules |
-| --- | --- | --- |
-| `backend/` | NestJS API | [backend/AGENTS.md](../backend/AGENTS.md) and its skills |
+| Folder            | Stack                                                                            | Rules                                                    |
+| ----------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `backend/`        | NestJS requirement and docs, and the purpose of the repository to follow.        | [backend/AGENTS.md](../backend/docs) and its skills      |
 | `frontend-react/` | React 19, React Router v8 framework mode (SSR), TypeScript, Vite, Tailwind CSS 4 | [.github/instructions/frontend/](instructions/frontend/) |
 
 ## Frontend tasks

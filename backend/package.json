@@ -23,7 +23,10 @@
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:deploy": "prisma migrate deploy"
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:reset": "tsx prisma/seed/reset.ts",
+    "db:reseed": "tsx prisma/seed/seed.ts --reset"
   },
   "dependencies": {
     "@nestjs/authentication": "^0.1.8",
@@ -55,6 +58,7 @@
     "prisma": "7.10.1",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
     "vitest": "^4.1.2"

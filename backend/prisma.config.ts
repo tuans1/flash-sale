@@ -10,6 +10,9 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
+    // `prisma db seed` runs this. Prisma 7 no longer seeds after `migrate dev`
+    // or `migrate reset`; run `pnpm db:seed` (or `pnpm db:reseed`) instead.
+    seed: 'tsx prisma/seed/seed.ts',
   },
   // `prisma generate` needs no database, so installs and CI builds without
   // DATABASE_URL still work; migrate commands report the missing URL themselves.

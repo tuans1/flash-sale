@@ -31,6 +31,32 @@
 $ pnpm install
 ```
 
+## Development and test data
+
+Seed data lives in [`prisma/seed/data.ts`](prisma/seed/data.ts). Every seeded account uses the password `Password123!`.
+
+```bash
+# start PostgreSQL and apply migrations first
+$ docker compose -f .docker/docker-compose.yml up -d
+$ pnpm run db:deploy
+
+$ pnpm run db:seed     # upsert the dataset; safe to re-run, keeps other rows
+$ pnpm run db:reset    # empty every table (schema and migration history kept)
+$ pnpm run db:reseed   # reset + seed: database holds exactly the dataset
+```
+
+Seed and reset run only against `localhost`, `127.0.0.1` or `[::1]`, and never with `NODE_ENV=production`. For a disposable database on another host (e.g. a Docker service), set `SEED_ALLOW_REMOTE_DATABASE=true`.
+
+| Data | Purpose |
+| --- | --- |
+| `alice@flash-sale.test` | Cart with three active products (normal flow) |
+| `bob@flash-sale.test` | Cart holding an INACTIVE product (revalidation, delete restricted) |
+| `carol@flash-sale.test` | Existing, empty cart |
+| `dave@flash-sale.test` | No cart yet (lazy creation) |
+| `erin@flash-sale.test` | Free item, most expensive item, quantity 10 |
+| `loadtest-0001` … `loadtest-1000@flash-sale.test` | Concurrent sign-in / load tests, no carts |
+| 12 products (`20000000-0000-4000-8000-0000000000NN`) | 10 ACTIVE (prices 0.00 – 3999.00, one without description), 2 INACTIVE |
+
 ## Compile and run the project
 
 ```bash
