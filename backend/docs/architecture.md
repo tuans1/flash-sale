@@ -29,9 +29,10 @@ Current priority:
 
 ## Phase 1 - Foundation
 
-Phase 1 includes only Authentication, Users, Products, and Cart. The later module
-examples in this document describe the planned architecture, not modules to
-generate now.
+Phase 1 includes Authentication and Users, with Product, Cart, and CartItem
+persisted as seed data. Product reads may be added when needed, but product and
+cart CRUD APIs are not required. The later module examples describe planned
+responsibilities, not modules to generate now.
 
 ```text
 prisma.config.ts            (Prisma CLI config: schema, migrations, DATABASE_URL)
@@ -51,8 +52,7 @@ src/
 │   ├── services/users.service.ts
 │   ├── dto/                (Zod schemas + inferred DTO types)
 │   └── users.module.ts
-├── products/               (planned)
-├── cart/                   (planned)
+├── products/               (optional reads when needed)
 ├── config/
 │   └── env.validation.ts   (fail-fast environment validation)
 ├── database/
@@ -121,6 +121,16 @@ Prisma 7 requires.
   - there is no rate limiting on login yet
   - an access token can't be revoked before it expires
   - there is no RBAC: any signed-in user can look up any user
+
+### Development and Test Data
+
+Seeded products, users, carts, and cart items come from `prisma/seed/data.ts`.
+`pnpm db:seed` restores the seeded dataset while retaining unrelated rows;
+`pnpm db:reseed` deletes all rows and seeds again, and `pnpm db:reset` only
+deletes rows. Use reset/reseed only on disposable development/test databases;
+see the [seed safety rules](../README.md#development-and-test-data).
+Campaign and inventory seed data must be added after their tables exist. No
+administrative CRUD APIs are needed to prepare or reset test scenarios.
 
 ## Current
 
@@ -383,8 +393,8 @@ products/
 
 Responsibilities:
 
-- Product CRUD
-- Product Visibility
+- Product reads and visibility when needed by the purchase experience
+- Seeded product data; no product administration CRUD
 
 ---
 
@@ -402,7 +412,7 @@ flash-sales/
 
 Responsibilities:
 
-- Campaign Management
+- Seeded campaign configuration; no campaign administration CRUD
 - Campaign Validation
 - Campaign Rules
 

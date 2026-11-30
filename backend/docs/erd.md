@@ -49,17 +49,17 @@ future design references, not part of the current database.
 
 ### Validation and Error-Handling Boundaries
 
-No DTOs, endpoints, or runtime error handlers exist yet; they arrive with the
-feature modules. Schema-level rules are verified against PostgreSQL by
+Authentication and user endpoints exist; product and cart CRUD endpoints are
+not required. Schema-level rules are verified against PostgreSQL by
 `test/database.e2e-spec.ts`.
 
 The schema enforces required fields, UUID types, maximum VARCHAR lengths,
 DECIMAL precision, enum values, uniqueness, foreign keys, and deletion rules.
 It does **not** enforce every domain rule:
 
-- Future DTOs must validate UUID inputs, normalized valid emails, password
-  requirements, nonblank product names, nonnegative prices with at most two
-  decimal places, and positive integer quantities. Normalizing email means
+- Input validation must enforce UUIDs, normalized valid emails, and password
+  requirements where applicable. Seeded product names, prices, and cart item
+  quantities must also satisfy the schema and domain rules. Normalizing email means
   trimming and lowercasing before every identity lookup/write; the plain unique
   index is case-sensitive and does not perform normalization.
 - Password hashing and excluding `passwordHash` from API responses are
@@ -71,11 +71,10 @@ It does **not** enforce every domain rule:
   against PostgreSQL. Prisma Migrate ignores CHECK constraints when diffing, so
   later generated migrations keep them. Never use `db push`, because it would
   skip them.
-- Cart service operations must validate product eligibility and use atomic
-  writes/transactions for quantity changes and concurrent first-cart creation.
-  The unique constraints prevent duplicate rows, not lost updates.
-- Adding/updating/deleting a CartItem does not automatically update its parent
-  Cart's `updated_at`; update the parent explicitly in the same transaction.
+- If cart mutations are introduced later, validate product eligibility and use
+  atomic writes/transactions for quantity changes and concurrent cart creation.
+  CartItem changes do not automatically update the parent Cart's `updated_at`;
+  update it explicitly in the same transaction.
 - Map expected Prisma conflicts in feature services: P2002 to HTTP 409 for
   duplicate identity, P2003 to an appropriate reference/deletion conflict, and
   P2025 to HTTP 404 for a missing update/delete target. Propagate and log
@@ -99,6 +98,12 @@ throwaway local Prisma Postgres and prints its connection URLs.
 
 Database integration tests (`pnpm test:e2e`) need a migrated database in
 `DATABASE_URL`; they remove the rows they create.
+
+For development/test scenarios, `pnpm db:seed` restores seeded rows and keeps
+unrelated rows, `pnpm db:reset` deletes all rows, and `pnpm db:reseed` deletes
+all rows before seeding. Use reset/reseed only on disposable databases; see
+the [seed safety rules](../README.md#development-and-test-data). Campaign,
+inventory, reservation, and order seed data are not yet implemented.
 
 ---
 

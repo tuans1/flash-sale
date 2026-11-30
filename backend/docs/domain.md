@@ -25,9 +25,10 @@ Key learning areas:
 The domain is intentionally simplified to focus on flash sale processing and concurrency.
 
 The sections below describe the long-term domain. The current implementation is
-Phase 1 - Foundation: Authentication, User, Product, Cart, and CartItem. See
-[the Phase 1 schema](../prisma/schema.prisma) and section 13 for implementation
-boundaries. Future relationships are not included in that schema.
+Phase 1 - Foundation: Authentication and User, with Product, Cart, and CartItem
+persisted for seeded scenarios. See [the Phase 1 schema](../prisma/schema.prisma)
+and section 13 for implementation boundaries. Future relationships are not
+included in that schema.
 
 Out of scope for the initial version:
 
@@ -39,6 +40,8 @@ Out of scope for the initial version:
 - Real payment gateway integration
 - Complex authorization
 - Multi-product flash sale campaigns
+- Product creation, update, and deletion APIs
+- Cart APIs and campaign/inventory administration APIs
 
 For MVP, each Flash Sale campaign contains exactly one Product.
 
@@ -444,13 +447,13 @@ Cart does not reserve inventory.
 ## Business Rules
 
 - One active cart per user.
-- Phase 1 stores at most one cart per user, created lazily. There is no cart
-  status or archived-cart history.
+- Phase 1 stores at most one cart per user. Seed data can provide a populated,
+  empty, or absent cart; there is no cart status or archived-cart history.
 - Deleting a User deletes its Cart and CartItems. Deleting a Cart deletes its
   CartItems.
 - Cart contents do not guarantee inventory.
 - Availability must be revalidated during purchase.
-- Adding items to a cart must not reserve Flash Sale inventory.
+- Seeded cart items do not reserve Flash Sale inventory.
 
 ---
 
@@ -478,7 +481,7 @@ Represents a product inside a cart.
 
 - Quantity must be greater than zero.
 - A product can appear only once in a cart.
-- Cart operations never reserve inventory.
+- Cart items do not reserve inventory.
 - Product availability and pricing must be revalidated during purchase.
 
 ---
@@ -584,8 +587,9 @@ Released and expired reservations do not count toward the purchase limit.
 - PostgreSQL and Prisma
 
 Only User, Product, Cart, and CartItem are persisted in this phase, with
-ProductStatus as the only enum. Cart is a required feature, but a User may have
-no Cart until it is first needed.
+ProductStatus as the only enum. Products and optional carts are supplied by
+development/test seed data. Product reads may be added when needed, but product
+and cart CRUD APIs are not required; purchasing does not depend on a cart.
 
 ## Later Phases
 
@@ -595,6 +599,10 @@ no Cart until it is first needed.
 - Order
 - OrderItem
 - Redis and concurrency optimizations
+
+When campaign and inventory tables are introduced, extend the seed with test
+scenarios instead of building administration CRUD. Orders and reservations are
+created and transitioned by the purchase flow, not generic CRUD endpoints.
 
 ## Out of Scope
 
@@ -618,6 +626,6 @@ no Cart until it is first needed.
           ↓
     Inventory Completion or Release
 
-Phase 1 establishes the identity, catalog, and cart foundation. Later purchase
-flow implementation should optimize for correctness, consistency, and concurrency
+Phase 1 establishes identity and seeded catalog/cart data. Later purchase flow
+implementation should optimize for correctness, consistency, and concurrency
 handling before introducing Redis optimizations or distributed processing.

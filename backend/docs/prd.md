@@ -63,31 +63,25 @@ Authentication exists mainly to identify users and support realistic ordering sc
 
 ---
 
-### Product Management
+### Product Catalog
 
 - Browse products
 - View product details
-- View current inventory
 - Support participation in flash sale campaigns
 
----
-
-### Shopping Cart
-
-- Add product to cart
-- Update quantity
-- Remove product from cart
-- View current cart
+Product data is provided by development/test seed data. Product creation,
+editing, and deletion APIs are out of scope. Cart and CartItem data may also be
+seeded for test scenarios; cart APIs and CRUD are not required. The flash sale
+purchase flow does not depend on a cart.
 
 ---
 
 ### Flash Sale Campaign
 
-- Create flash sale campaigns
-- Define start time and end time
-- Configure sale price
-- Configure campaign inventory
-- Configure maximum quantity per user
+Development/test seed data will define campaigns, their start and end times,
+sale prices, inventory, and maximum quantity per user. Campaign administration
+and inventory CRUD APIs are out of scope. Extend the seed when the corresponding
+tables are implemented; they do not exist in the current seed.
 
 Only active campaigns can accept purchase requests.
 
@@ -324,6 +318,8 @@ The initial version does not include:
 - Recommendation engines
 - Microservices architecture
 - Kubernetes
+- Product creation, update, and deletion APIs
+- Cart APIs and campaign/inventory administration APIs
 
 ---
 
@@ -333,8 +329,8 @@ The initial version does not include:
 
 - Authentication
 - User module
-- Product module
-- Cart module
+- Seeded products, carts, and cart items; product reads where needed
+- Development/test seed and reset workflow
 - PostgreSQL
 - Prisma
 
@@ -342,7 +338,7 @@ The initial version does not include:
 
 - Order creation
 - Inventory management
-- Flash sale campaign
+- Flash sale campaign validation and seeded campaign/inventory scenarios
 - Purchase API
 
 ### Phase 3 - Concurrency
