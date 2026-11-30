@@ -1,11 +1,24 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import {
   paginationSchema,
   type PaginationDto,
 } from '../../common/dto/pagination.dto.js';
-import { purchaseSchema, type PurchaseDto } from '../dto/purchase.dto.js';
+import {
+  idempotencyKeySchema,
+  purchaseSchema,
+  type PurchaseDto,
+} from '../dto/purchase.dto.js';
 import { OrdersService } from '../services/orders.service.js';
 
 @Controller()
@@ -17,8 +30,15 @@ export class OrdersController {
     @CurrentUser('id') userId: string,
     @Param('id', { schema: z.uuid() }) flashSaleId: string,
     @Body({ schema: purchaseSchema }) dto: PurchaseDto,
+    @Headers('idempotency-key') idempotencyKey: unknown,
   ) {
-    return this.orders.purchase(userId, flashSaleId, dto.quantity);
+    const key = idempotencyKeySchema.safeParse(idempotencyKey);
+    if (!key.success) {
+      throw new BadRequestException(
+        key.error.issues.map((issue) => issue.message),
+      );
+    }
+    return this.orders.purchase(userId, flashSaleId, dto.quantity, key.data);
   }
 
   @Get('orders')

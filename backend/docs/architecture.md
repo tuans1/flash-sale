@@ -156,10 +156,35 @@ No administrative CRUD APIs are needed to prepare or reset test scenarios.
   reservation-to-order FK enforces matching user/campaign identity. The
   composite unique indexes on both sides are required by Prisma for that 1:1
   relation; `order_id` is also unique independently.
-- Phase 3 still owns idempotency and extensive concurrency testing. Phase 5
-  owns expiry processing: reservations record a 15-minute `expiresAt`, but
+- Phase 5 owns expiry processing: reservations record a 15-minute `expiresAt`, but
   remain ACTIVE and counted until explicitly transitioned in a later phase.
   No confirmation/cancellation endpoints, Redis or background workers exist yet.
+
+## Phase 3 - Concurrency
+
+- Purchase accepts an optional validated `Idempotency-Key` header. Omission
+  preserves unkeyed purchase behavior. Non-null keys are unique per user across
+  campaigns, enforced by the database; existing orders retain NULL keys.
+- Before campaign validation or stock allocation, a keyed purchase takes a
+  PostgreSQL transaction-scoped advisory lock on a hash of the purchase
+  namespace, user ID and key. It then reads the matching order: same campaign
+  and quantity replay that order; a different payload answers 409.
+- Locks live in PostgreSQL, not application memory. A concurrent retry on a
+  second instance waits until commit/rollback. Hash collisions only serialize
+  unrelated requests: lookup and uniqueness still use the full user/key pair.
+  All purchase paths take the key lock before the inventory row lock.
+- Transactions explicitly use READ COMMITTED so reads after a lock wait see
+  the preceding committed order/reservations. A failure rolls back every write,
+  releases locks and leaves the key reusable. No response cache or key TTL is
+  introduced; replays map the current persisted order.
+- `@nestjs/idempotency` was considered, but its interceptor/store lifecycle is
+  separate from this Prisma purchase transaction. Keeping deduplication with
+  the order avoids a commit/cache gap and extra persistence/dependencies.
+- Real PostgreSQL e2e tests exercise 20 same-key retries across two application
+  instances, payload conflicts, user scoping, 24 buyers for 10 units,
+  cumulative-limit races, rollback/retry, and database uniqueness/format checks.
+  Phase 4 still owns k6/1,000-request performance testing. Default Prisma
+  transaction timeouts remain unchanged.
 
 ## Current
 

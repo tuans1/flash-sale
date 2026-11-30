@@ -23,7 +23,7 @@ interface SaleOptions {
   maxQuantityPerUser?: number;
 }
 
-describe('Phase 2 order flow (e2e)', () => {
+describe('Order flow and Phase 3 concurrency (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let userId: string;
@@ -32,13 +32,18 @@ describe('Phase 2 order flow (e2e)', () => {
   let otherToken: string;
   const saleIds: string[] = [];
   const productIds: string[] = [];
+  const extraUserIds: string[] = [];
 
   const api = () => request(app.getHttpServer());
-  const purchase = (id: string, quantity = 1, bearer = token) =>
-    api()
+  const purchase = (id: string, quantity = 1, bearer = token, key?: string) => {
+    const operation = api()
       .post(`/flash-sales/${id}/purchase`)
       .auth(bearer, { type: 'bearer' })
       .send({ quantity });
+    return key === undefined
+      ? operation
+      : operation.set('Idempotency-Key', key);
+  };
 
   const createSale = async ({
     stock = 10,
@@ -87,6 +92,35 @@ describe('Phase 2 order flow (e2e)', () => {
     ).toBe(0);
   };
 
+  const expectAllocation = async (
+    flashSaleId: string,
+    stock: number,
+    quantity: number,
+    orderCount: number,
+  ) => {
+    expect(
+      await prisma.flashSaleInventory.findUnique({ where: { flashSaleId } }),
+    ).toMatchObject({
+      totalQuantity: stock,
+      availableQuantity: stock - quantity,
+      reservedQuantity: quantity,
+      soldQuantity: 0,
+    });
+    expect(await prisma.order.count({ where: { flashSaleId } })).toBe(
+      orderCount,
+    );
+    expect(
+      await prisma.orderItem.count({ where: { order: { flashSaleId } } }),
+    ).toBe(orderCount);
+    const reservations = await prisma.inventoryReservation.aggregate({
+      where: { flashSaleId, status: 'ACTIVE' },
+      _count: true,
+      _sum: { quantity: true },
+    });
+    expect(reservations._count).toBe(orderCount);
+    expect(reservations._sum.quantity).toBe(quantity);
+  };
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -119,7 +153,7 @@ describe('Phase 2 order flow (e2e)', () => {
     await prisma.flashSale.deleteMany({ where: { id: { in: saleIds } } });
     await prisma.product.deleteMany({ where: { id: { in: productIds } } });
     await prisma.user.deleteMany({
-      where: { id: { in: [userId, otherUserId] } },
+      where: { id: { in: [userId, otherUserId, ...extraUserIds] } },
     });
     await app.close();
   });
@@ -340,12 +374,13 @@ describe('Phase 2 order flow (e2e)', () => {
 
   it('rolls back inventory, order and item writes if reservation creation fails', async () => {
     const sale = await createSale();
+    const key = randomUUID();
     const failure = vi
       .spyOn(app.get(ReservationsService), 'create')
       .mockRejectedValueOnce(new Error('Simulated reservation failure'));
     try {
       await expect(
-        app.get(OrdersService).purchase(userId, sale.id, 1),
+        app.get(OrdersService).purchase(userId, sale.id, 1, key),
       ).rejects.toThrow('Simulated reservation failure');
       await expectUnchanged(sale.id);
       expect(
@@ -354,6 +389,201 @@ describe('Phase 2 order flow (e2e)', () => {
     } finally {
       failure.mockRestore();
     }
+    await purchase(sale.id, 1, token, key).expect(201);
+    await expectAllocation(sale.id, 10, 1, 1);
+  });
+
+  it.each(['', 'has space', 'a,b', 'x'.repeat(129)])(
+    'rejects invalid Idempotency-Key without persisting: %j',
+    async (key) => {
+      const sale = await createSale();
+      await purchase(sale.id, 1, token, key).expect(400);
+      await expectUnchanged(sale.id);
+    },
+  );
+
+  it('replays the persisted order even after stock, eligibility and purchase limits change', async () => {
+    const sale = await createSale({ stock: 1, maxQuantityPerUser: 1 });
+    const key = `purchase:${randomUUID()}._retry`;
+    const first = await purchase(sale.id, 1, token, key).expect(201);
+    await prisma.flashSale.update({
+      where: { id: sale.id },
+      data: { status: 'ENDED', salePrice: '29.99' },
+    });
+    await prisma.product.update({
+      where: { id: sale.productId },
+      data: { status: 'INACTIVE', name: 'Changed product' },
+    });
+    const replay = await purchase(sale.id, 1, token, key).expect(201);
+    expect(replay.body).toEqual(first.body);
+    await expectAllocation(sale.id, 1, 1, 1);
+  });
+
+  it('rejects reusing a key with a different quantity or campaign', async () => {
+    const sale = await createSale();
+    const otherSale = await createSale();
+    const key = randomUUID();
+    await purchase(sale.id, 1, token, key).expect(201);
+    for (const [id, quantity] of [
+      [sale.id, 2],
+      [otherSale.id, 1],
+    ] as const) {
+      const response = await purchase(id, quantity, token, key).expect(409);
+      expect(response.body.message).toBe(
+        'Idempotency-Key was already used for a different purchase',
+      );
+    }
+    await expectAllocation(sale.id, 10, 1, 1);
+    await expectUnchanged(otherSale.id);
+  });
+
+  it('scopes keys to each authenticated user', async () => {
+    const sale = await createSale();
+    const key = randomUUID();
+    const own = await purchase(sale.id, 1, token, key).expect(201);
+    const other = await purchase(sale.id, 1, otherToken, key).expect(201);
+    expect(own.body.id).not.toBe(other.body.id);
+    expect(
+      (await purchase(sale.id, 1, otherToken, key).expect(201)).body,
+    ).toEqual(other.body);
+    await expectAllocation(sale.id, 10, 2, 2);
+  });
+
+  it('deduplicates simultaneous retries across two application instances before checking stock', async () => {
+    const sale = await createSale({ stock: 1, maxQuantityPerUser: 1 });
+    const key = randomUUID();
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const secondApp = moduleRef.createNestApplication();
+    await secondApp.init();
+    try {
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, (_, index) =>
+          request(
+            index % 2 === 0 ? app.getHttpServer() : secondApp.getHttpServer(),
+          )
+            .post(`/flash-sales/${sale.id}/purchase`)
+            .auth(token, { type: 'bearer' })
+            .set('Idempotency-Key', key)
+            .send({ quantity: 1 }),
+        ),
+      );
+      expect(responses.map((response) => response.status)).toEqual(
+        Array(20).fill(201),
+      );
+      for (const response of responses) {
+        expect(response.body).toEqual(responses[0].body);
+      }
+      await expectAllocation(sale.id, 1, 1, 1);
+    } finally {
+      await secondApp.close();
+    }
+  });
+
+  it('serializes conflicting concurrent uses of a key across different campaigns', async () => {
+    const sales = await Promise.all([createSale(), createSale()]);
+    const key = randomUUID();
+    const responses = await Promise.all(
+      sales.map((sale) => purchase(sale.id, 1, token, key)),
+    );
+    expect(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+    ).toEqual([201, 409]);
+    for (const [index, response] of responses.entries()) {
+      if (response.status === 201) {
+        await expectAllocation(sales[index].id, 10, 1, 1);
+      } else {
+        await expectUnchanged(sales[index].id);
+      }
+    }
+  });
+
+  it('enforces the cumulative user limit under concurrent requests with different keys', async () => {
+    const sale = await createSale({ stock: 30, maxQuantityPerUser: 5 });
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        purchase(sale.id, 2, token, randomUUID()),
+      ),
+    );
+    expect(
+      responses.filter((response) => response.status === 201),
+    ).toHaveLength(2);
+    const rejected = responses.filter((response) => response.status !== 201);
+    expect(rejected).toHaveLength(18);
+    for (const response of rejected) {
+      expect(response.status).toBe(409);
+      expect(response.body.message).toBe('Flash sale purchase limit exceeded');
+    }
+    await expectAllocation(sale.id, 30, 4, 2);
+  });
+
+  it('never oversells when many buyers compete for limited inventory', async () => {
+    const sale = await createSale({ stock: 10 });
+    const buyers = await Promise.all(
+      Array.from({ length: 24 }, async () => {
+        const user = await prisma.user.create({
+          data: { email: `${randomUUID()}@test.local`, passwordHash: 'unused' },
+        });
+        extraUserIds.push(user.id);
+        return app.get(TokenService).issue(user.id);
+      }),
+    );
+    const responses = await Promise.all(
+      buyers.map((buyer) =>
+        purchase(sale.id, 1, buyer.accessToken, randomUUID()),
+      ),
+    );
+    expect(
+      responses.filter((response) => response.status === 201),
+    ).toHaveLength(10);
+    const rejected = responses.filter((response) => response.status !== 201);
+    expect(rejected).toHaveLength(14);
+    for (const response of rejected) {
+      expect(response.status).toBe(409);
+      expect(response.body.message).toBe('Insufficient flash sale inventory');
+    }
+    await expectAllocation(sale.id, 10, 10, 10);
+  });
+
+  it('does not consume a key on a rejected purchase', async () => {
+    const unavailable = await createSale({ stock: 0 });
+    const available = await createSale();
+    const key = randomUUID();
+    await purchase(unavailable.id, 1, token, key).expect(409);
+    await expectUnchanged(unavailable.id, 0);
+    await purchase(available.id, 1, token, key).expect(201);
+    await expectAllocation(available.id, 10, 1, 1);
+  });
+
+  it('enforces key uniqueness and format in PostgreSQL while preserving unkeyed purchases', async () => {
+    const sale = await createSale();
+    const key = randomUUID();
+    const first = await purchase(sale.id, 1, token, key).expect(201);
+    await expect(
+      prisma.order.create({
+        data: {
+          userId,
+          flashSaleId: sale.id,
+          idempotencyKey: key,
+          totalAmount: '19.99',
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+    await expect(
+      prisma.order.update({
+        where: { id: first.body.id },
+        data: { idempotencyKey: '' },
+      }),
+    ).rejects.toThrow(/orders_idempotency_key_format_check/);
+    await purchase(sale.id).expect(201);
+    await purchase(sale.id).expect(201);
+    expect(
+      await prisma.order.count({
+        where: { flashSaleId: sale.id, idempotencyKey: null },
+      }),
+    ).toBe(2);
+    await expectAllocation(sale.id, 10, 3, 3);
   });
 
   it('does not allocate the last unit to two simultaneous buyers', async () => {

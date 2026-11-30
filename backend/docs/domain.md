@@ -25,10 +25,11 @@ Key learning areas:
 The domain is intentionally simplified to focus on flash sale processing and concurrency.
 
 The sections below describe the long-term domain. The current implementation is
-Phase 2 - Order Flow: Authentication and User, seeded products/carts/campaigns
-and inventory, plus orders/items/reservations created by the purchase flow.
+Phase 3 - Concurrency: Authentication and User, seeded products/carts/campaigns
+and inventory, plus transactional orders/items/reservations and optional
+purchase idempotency.
 See [the current schema](../prisma/schema.prisma) and section 13 for boundaries.
-Idempotency and reservation lifecycle processing remain future work.
+Reservation lifecycle processing remains future work.
 
 Out of scope for the initial version:
 
@@ -363,6 +364,13 @@ The following combination must be unique:
 - Retrying the same purchase must not create duplicate orders or reservations.
 - Idempotency must be enforced by the backend and database.
 
+Phase 3 accepts an optional `Idempotency-Key` header. With a key, retries return
+the persisted order; changing the campaign or quantity returns 409. Keys have no
+TTL, are case-sensitive and scoped per user across purchase campaigns. Without
+a key, every request remains an independent purchase for backward compatibility.
+Failed transactions do not retain the key. See the
+[API contract](../README.md#phase-3---concurrency-and-idempotency).
+
 ## Status Transitions
 
     PENDING
@@ -591,7 +599,7 @@ ProductStatus as the only enum. Products and optional carts are supplied by
 development/test seed data. Product reads may be added when needed, but product
 and cart CRUD APIs are not required; purchasing does not depend on a cart.
 
-## Phase 2 - Order Flow (Current)
+## Phase 2 - Order Flow (Completed)
 
 - FlashSale
 - FlashSaleInventory
@@ -606,10 +614,17 @@ Campaign/product status, time boundaries, available stock and cumulative
 per-user limits are enforced. Confirmation/cancellation transitions are not yet
 exposed.
 
+## Phase 3 - Concurrency (Current)
+
+- Atomic conditional stock updates and cumulative per-user limits in one
+  READ COMMITTED PostgreSQL transaction.
+- Optional purchase idempotency with database uniqueness and transaction-scoped
+  locks shared across application instances.
+- Real database concurrency tests for same-key retries, conflicting payloads,
+  overselling prevention, cumulative limits and rollback/retry.
+
 ## Later Phases
 
-- Phase 3: idempotency keys and extensive concurrency testing. The current
-  schema intentionally has no `idempotencyKey`; retries are not deduplicated.
 - Phase 4: Redis and performance optimizations.
 - Phase 5: reservation expiration/release and background processing.
   Phase 2 records a 15-minute expiry but does not automatically transition

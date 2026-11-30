@@ -345,8 +345,8 @@ The initial version does not include:
 Implemented: authenticated campaign reads, `POST /flash-sales/:id/purchase`,
 and owner-scoped order history/details. See the [API and current boundaries](../README.md#phase-2-api).
 Purchases use a PostgreSQL transaction and a conditional inventory update as a
-correctness baseline. Full concurrency/load testing and idempotency remain
-Phase 3; recording reservation expiry does not introduce the Phase 5 worker.
+correctness baseline. Recording reservation expiry does not introduce the
+Phase 5 worker.
 
 ### Phase 3 - Concurrency
 
@@ -354,6 +354,14 @@ Phase 3; recording reservation expiry does not introduce the Phase 5 worker.
 - Transaction handling
 - Idempotency
 - Concurrent purchase testing
+
+Implemented: optional `Idempotency-Key` on purchase, database-enforced per-user
+key uniqueness, cross-instance transaction-scoped deduplication and 409 on
+same-key/different-payload reuse. Existing unkeyed requests remain independent.
+Real PostgreSQL tests cover retries across two application instances,
+overselling prevention, cumulative user limits and rollback/retry. See the
+[Phase 3 API contract and limits](../README.md#phase-3---concurrency-and-idempotency).
+The 1,000-request performance target is still to be validated in Phase 4.
 
 ### Phase 4 - Performance
 

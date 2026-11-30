@@ -31,51 +31,82 @@ export class OrdersService {
     userId: string,
     flashSaleId: string,
     quantity: number,
+    idempotencyKey?: string,
   ): Promise<OrderResponseDto> {
-    const order = await this.prisma.$transaction(async (tx) => {
-      const sale = await this.flashSales.findForPurchase(tx, flashSaleId);
-      if (quantity > sale.maxQuantityPerUser) {
-        throw new ConflictException('Flash sale purchase limit exceeded');
-      }
-      const totalAmount = sale.salePrice.mul(quantity);
-      if (totalAmount.gt('9999999999.99')) {
-        throw new BadRequestException('Order total exceeds supported amount');
-      }
+    const order = await this.prisma.$transaction(
+      async (tx) => {
+        if (idempotencyKey !== undefined) {
+          // Lock before eligibility/stock checks, including retries of sold-out sales.
+          // Transaction-scoped locks also coordinate separate application instances.
+          await tx.$queryRaw`
+            SELECT 1 AS locked FROM pg_advisory_xact_lock(
+              hashtextextended(${`purchase:${userId}:${idempotencyKey}`}, 0)
+            )
+          `;
+          const existing = await tx.order.findUnique({
+            where: { userId_idempotencyKey: { userId, idempotencyKey } },
+            select: orderResponseSelect,
+          });
+          if (existing) {
+            if (
+              existing.flashSaleId !== flashSaleId ||
+              existing.items.length !== 1 ||
+              existing.items[0].quantity !== quantity
+            ) {
+              throw new ConflictException(
+                'Idempotency-Key was already used for a different purchase',
+              );
+            }
+            return toOrderResponse(existing);
+          }
+        }
 
-      await this.inventory.reserve(tx, flashSaleId, quantity);
-      // The inventory update can wait on another transaction past endAt.
-      const now = new Date();
-      this.flashSales.assertPurchasable(sale, now);
+        const sale = await this.flashSales.findForPurchase(tx, flashSaleId);
+        if (quantity > sale.maxQuantityPerUser) {
+          throw new ConflictException('Flash sale purchase limit exceeded');
+        }
+        const totalAmount = sale.salePrice.mul(quantity);
+        if (totalAmount.gt('9999999999.99')) {
+          throw new BadRequestException('Order total exceeds supported amount');
+        }
 
-      const created = await tx.order.create({
-        data: {
-          userId,
-          flashSaleId,
-          totalAmount,
-          items: {
-            create: {
-              productId: sale.product.id,
-              productNameSnapshot: sale.product.name,
-              unitPriceSnapshot: sale.salePrice,
-              quantity,
-              subtotal: totalAmount,
+        await this.inventory.reserve(tx, flashSaleId, quantity);
+        // The inventory update can wait on another transaction past endAt.
+        const now = new Date();
+        this.flashSales.assertPurchasable(sale, now);
+
+        const created = await tx.order.create({
+          data: {
+            userId,
+            flashSaleId,
+            idempotencyKey,
+            totalAmount,
+            items: {
+              create: {
+                productId: sale.product.id,
+                productNameSnapshot: sale.product.name,
+                unitPriceSnapshot: sale.salePrice,
+                quantity,
+                subtotal: totalAmount,
+              },
             },
           },
-        },
-        select: orderResponseSelect,
-      });
-      const reservation = await this.reservations.create(tx, {
-        orderId: created.id,
-        userId,
-        flashSaleId,
-        quantity,
-        maxQuantityPerUser: sale.maxQuantityPerUser,
-        now,
-      });
-      return toOrderResponse({ ...created, reservation });
-    });
+          select: orderResponseSelect,
+        });
+        const reservation = await this.reservations.create(tx, {
+          orderId: created.id,
+          userId,
+          flashSaleId,
+          quantity,
+          maxQuantityPerUser: sale.maxQuantityPerUser,
+          now,
+        });
+        return toOrderResponse({ ...created, reservation });
+      },
+      { isolationLevel: 'ReadCommitted' },
+    );
     this.logger.log(
-      `Order ${order.id} created; reserved ${quantity} units for flash sale ${flashSaleId}`,
+      `Purchase resolved to order ${order.id} for flash sale ${flashSaleId}`,
     );
     return order;
   }

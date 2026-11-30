@@ -12,13 +12,13 @@ Primary goals:
 - Support idempotent order creation
 - Maintain historical purchase data
 
-## Current Scope: Phase 2
+## Current Scope: Phase 3
 
 `users`, `products`, `carts`, `cart_items`, `flash_sales`,
 `flash_sale_inventories`, `orders`, `order_items`, and
 `inventory_reservations` are represented in
-[the Prisma schema](../prisma/schema.prisma). Idempotency and lifecycle
-processing below are future design requirements, not implemented behavior.
+[the Prisma schema](../prisma/schema.prisma). Purchase idempotency is implemented;
+reservation lifecycle processing below remains a future design requirement.
 
 ### Schema Decisions
 
@@ -59,6 +59,9 @@ processing below are future design requirements, not implemented behavior.
   them. Products referenced by campaigns or order items are also protected.
   Deleting an order cascades its items/reservation; there is no order deletion
   API, and lifecycle operations must update stock rather than delete orders.
+- Phase 3 adds nullable `orders.idempotency_key` (VARCHAR(128)), with a format
+  CHECK and a unique `(user_id, idempotency_key)` index. PostgreSQL permits
+  multiple NULL keys, preserving historical/unkeyed orders.
 
 ### Validation and Error-Handling Boundaries
 
@@ -381,6 +384,7 @@ Represents a purchase attempt.
 | id              | UUID          | PK          |
 | user_id         | UUID          | FK          |
 | flash_sale_id   | UUID          | FK          |
+| idempotency_key | VARCHAR(128)  | NULL; optional purchase key |
 | total_amount    | DECIMAL(12,2) | NOT NULL    |
 | status          | order_status   | NOT NULL, DEFAULT PENDING |
 | created_at      | TIMESTAMPTZ(3) | NOT NULL    |
@@ -406,6 +410,7 @@ flash_sale_id -> flash_sales.id
 
 ```sql
 UNIQUE(id, user_id, flash_sale_id)
+UNIQUE(user_id, idempotency_key)
 ```
 
 ### Indexes
@@ -420,13 +425,11 @@ INDEX(user_id, status)
 
 ### Notes
 
-Phase 3 will add `idempotency_key` and the unique constraint:
-
-```sql
-(user_id, idempotency_key)
-```
-
-prevents duplicate order creation during retries.
+Phase 3 enforces key uniqueness per user across purchase campaigns. Non-null
+keys must contain 1–128 ASCII letters, digits, dots, underscores, colons or
+hyphens. A same-key retry must match the original campaign and quantity.
+Unkeyed requests remain independent purchases; failed transactions do not
+persist a key. See the [API contract](../README.md#phase-3---concurrency-and-idempotency).
 
 ---
 

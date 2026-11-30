@@ -91,14 +91,58 @@ stock or limit conflicts 409. Clients cannot supply a user ID, price or total.
 Inventory changes, order/item creation and reservation creation commit or roll
 back together. Carts are not involved.
 
+## Phase 3 - Concurrency and Idempotency
+
+Run `pnpm run db:deploy` before starting the updated backend. The migration adds
+a nullable `orders.idempotency_key` and a unique `(user_id, idempotency_key)`
+index; existing orders remain valid.
+
+Purchase requests now accept an **optional** `Idempotency-Key` header:
+
+```http
+POST /flash-sales/<campaign-id>/purchase
+Authorization: Bearer <accessToken>
+Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
+Content-Type: application/json
+
+{ "quantity": 1 }
+```
+
+- Keys are case-sensitive, 1–128 characters, using only ASCII letters, digits,
+  `.`, `_`, `:`, or `-`. Invalid or empty keys return 400.
+- Generate one key per intended purchase and keep it for every retry. A key is
+  scoped to the authenticated user across all purchase campaigns.
+- The same key, campaign and quantity return the same order (201), without
+  reserving stock again, even if the campaign has ended or sold out.
+- Reusing a committed key with a different campaign or quantity returns 409.
+  Different users can use the same key independently.
+- Replays return the persisted order's current representation, not a cached
+  HTTP response. Keys have no TTL and remain associated with their orders.
+- Failed/rolled-back purchases do not consume the key and can be retried.
+- Omitting the header preserves the previous behavior: each request is a new
+  purchase. **Do not automatically retry requests without a key.**
+
+PostgreSQL transaction-scoped advisory locks serialize same-user/key requests
+before campaign/stock checks, including across application instances. A unique
+database index independently prevents duplicate keyed orders. The existing
+conditional inventory update and cumulative-limit check remain in the same
+READ COMMITTED transaction as order, item and reservation creation.
+
+`pnpm exec vitest run --config vitest.config.e2e.ts test/orders.e2e-spec.ts`
+runs the order/concurrency suite against the configured, migrated PostgreSQL
+database. Tests create and clean up their own rows. Coverage includes 20
+simultaneous same-key retries across two application instances, 24 buyers
+competing for 10 units, concurrent cumulative limits, payload conflicts, key
+validation and complete rollback/retry after reservation failure. These are
+correctness tests, not the Phase 4 k6/1,000-request performance validation.
+
 Current boundaries:
 
-- No idempotency key handling yet (Phase 3). Retrying a purchase can create
-  another order and consume additional stock; clients must not automatically retry.
 - Reservations record a 15-minute expiry, but no expiry/release worker runs yet
   (Phase 5). Elapsed ACTIVE reservations still hold stock and count toward limits.
 - Confirmation/cancellation APIs, Redis, administration CRUD and load testing
-  are not included in this phase.
+  are not included in this phase. Transactions retain Prisma's default pool-wait
+  and execution timeouts; this phase does not promise unlimited retry throughput.
 
 ## Compile and run the project
 
