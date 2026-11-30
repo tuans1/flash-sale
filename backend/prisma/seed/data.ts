@@ -1,8 +1,8 @@
 // Seed dataset for development and testing. Edit this file to change what
 // `pnpm db:seed` writes; the seed script itself holds no data.
 //
-// Only Phase 1 tables exist (users, products, carts, cart_items). Flash sale,
-// inventory, reservation and order data will be added with their migrations.
+// Campaigns and inventory are created only when absent. Orders and
+// reservations are created by the purchase flow, never by the seed.
 
 /** Shared by every seeded user. Seed data is public, so never reuse it elsewhere. */
 export const SEED_PASSWORD = 'Password123!';
@@ -126,6 +126,99 @@ export const SEED_PRODUCTS = {
 } satisfies Record<string, SeedProduct>;
 
 type ProductKey = keyof typeof SEED_PRODUCTS;
+
+interface SeedFlashSale {
+  id: string;
+  name: string;
+  productId: string;
+  salePrice: string;
+  startAt: Date;
+  endAt: Date;
+  status: 'DRAFT' | 'SCHEDULED' | 'ACTIVE' | 'ENDED' | 'CANCELLED';
+  maxQuantityPerUser: number;
+  totalQuantity: number;
+}
+
+const activeSale = {
+  productId: SEED_PRODUCTS.headphones.id,
+  salePrice: '199.99',
+  startAt: new Date('2020-01-01T00:00:00.000Z'),
+  endAt: new Date('2099-01-01T00:00:00.000Z'),
+  status: 'ACTIVE',
+  maxQuantityPerUser: 2,
+  totalQuantity: 100,
+} satisfies Omit<SeedFlashSale, 'id' | 'name'>;
+
+const futurePeriod = {
+  startAt: new Date('2099-01-01T00:00:00.000Z'),
+  endAt: new Date('2100-01-01T00:00:00.000Z'),
+};
+const pastPeriod = {
+  startAt: new Date('2019-01-01T00:00:00.000Z'),
+  endAt: new Date('2020-01-01T00:00:00.000Z'),
+};
+
+export const SEED_FLASH_SALES = {
+  active: { ...activeSale, id: seedId('30000000', 1), name: 'Active sale' },
+  lowStock: {
+    ...activeSale,
+    id: seedId('30000000', 2),
+    name: 'Low stock sale',
+    totalQuantity: 3,
+    maxQuantityPerUser: 5,
+  },
+  soldOut: {
+    ...activeSale,
+    id: seedId('30000000', 3),
+    name: 'Empty inventory sale',
+    totalQuantity: 0,
+  },
+  scheduled: {
+    ...activeSale,
+    ...futurePeriod,
+    id: seedId('30000000', 4),
+    name: 'Scheduled sale',
+    status: 'SCHEDULED',
+  },
+  ended: {
+    ...activeSale,
+    ...pastPeriod,
+    id: seedId('30000000', 5),
+    name: 'Ended sale',
+    status: 'ENDED',
+  },
+  cancelled: {
+    ...activeSale,
+    id: seedId('30000000', 6),
+    name: 'Cancelled sale',
+    status: 'CANCELLED',
+  },
+  inactiveProduct: {
+    ...activeSale,
+    id: seedId('30000000', 7),
+    name: 'Inactive product sale',
+    productId: SEED_PRODUCTS.discontinued.id,
+    salePrice: '19.99',
+  },
+  notStarted: {
+    ...activeSale,
+    ...futurePeriod,
+    id: seedId('30000000', 8),
+    name: 'Active status before start',
+  },
+  elapsed: {
+    ...activeSale,
+    ...pastPeriod,
+    id: seedId('30000000', 9),
+    name: 'Active status after end',
+  },
+  draft: {
+    ...activeSale,
+    id: seedId('30000000', 10),
+    name: 'Draft sale',
+    status: 'DRAFT',
+  },
+} satisfies Record<string, SeedFlashSale>;
 
 export interface SeedUser {
   id: string;

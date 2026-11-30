@@ -7,6 +7,7 @@ import type {
 import {
   LOAD_TEST_USERS,
   SEED_PASSWORD,
+  SEED_FLASH_SALES,
   SEED_PRODUCTS,
   SEED_TIMESTAMP,
   SEED_USERS,
@@ -35,6 +36,28 @@ async function seedDatabase(prisma: PrismaClient): Promise<void> {
           where: { id },
           create: { id, ...fields, ...timestamps },
           update: { ...fields, ...timestamps },
+        });
+      }
+
+      for (const { totalQuantity, ...sale } of Object.values(
+        SEED_FLASH_SALES,
+      )) {
+        await tx.flashSale.upsert({
+          where: { id: sale.id },
+          create: {
+            ...sale,
+            ...timestamps,
+            inventory: {
+              create: {
+                totalQuantity,
+                availableQuantity: totalQuantity,
+                updatedAt: SEED_TIMESTAMP,
+              },
+            },
+          },
+          // Replenishing counters or changing a live campaign would invalidate
+          // existing purchases. Only reset/reseed starts a fresh scenario.
+          update: {},
         });
       }
 
@@ -74,15 +97,16 @@ async function seedDatabase(prisma: PrismaClient): Promise<void> {
     { timeout: 30_000 },
   );
 
-  const [users, products, carts, cartItems] = await Promise.all([
+  const [users, products, carts, cartItems, flashSales] = await Promise.all([
     prisma.user.count(),
     prisma.product.count(),
     prisma.cart.count(),
     prisma.cartItem.count(),
+    prisma.flashSale.count(),
   ]);
   console.log(
     `Seeded. Database now has ${users} users, ${products} products, ` +
-      `${carts} carts, ${cartItems} cart items.`,
+      `${carts} carts, ${cartItems} cart items, ${flashSales} flash sales.`,
   );
 }
 

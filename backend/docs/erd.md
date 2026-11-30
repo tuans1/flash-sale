@@ -12,11 +12,13 @@ Primary goals:
 - Support idempotent order creation
 - Maintain historical purchase data
 
-## Current Scope: Phase 1
+## Current Scope: Phase 2
 
-Only `users`, `products`, `carts`, and `cart_items` are represented in
-[the Prisma schema](../prisma/schema.prisma). The remaining tables below are
-future design references, not part of the current database.
+`users`, `products`, `carts`, `cart_items`, `flash_sales`,
+`flash_sale_inventories`, `orders`, `order_items`, and
+`inventory_reservations` are represented in
+[the Prisma schema](../prisma/schema.prisma). Idempotency and lifecycle
+processing below are future design requirements, not implemented behavior.
 
 ### Schema Decisions
 
@@ -45,7 +47,18 @@ future design references, not part of the current database.
   leading column. Unique email and cart-user indexes are not duplicated.
 - CartItem holds only the selected Product and quantity, not price snapshots,
   stock counters, totals, or reservations. Prices/availability are revalidated
-  when purchase functionality is added. A cart is not an inventory guarantee.
+  during purchase. A cart is not an inventory guarantee.
+- Phase 2 stores campaign/order/reservation statuses as PostgreSQL enums and
+  uses TIMESTAMPTZ(3) for all new timestamps. The migration adds campaign,
+  inventory, order amount, item subtotal and reservation CHECK constraints.
+- A reservation has a unique `order_id`; a composite FK
+  `(order_id, user_id, flash_sale_id)` references the corresponding unique
+  tuple on `orders`, preventing identity/campaign mismatches. Prisma requires
+  a matching composite unique index on the reservation side for the 1:1 relation.
+- User and campaign deletion is restricted while orders/reservations reference
+  them. Products referenced by campaigns or order items are also protected.
+  Deleting an order cascades its items/reservation; there is no order deletion
+  API, and lifecycle operations must update stock rather than delete orders.
 
 ### Validation and Error-Handling Boundaries
 
@@ -64,13 +77,14 @@ It does **not** enforce every domain rule:
   index is case-sensitive and does not perform normalization.
 - Password hashing and excluding `passwordHash` from API responses are
   application responsibilities.
-- Prisma 7 schema syntax cannot express CHECK constraints, so the initial
-  migration adds them by hand: `users_email_normalized_check`,
+- Prisma 7 schema syntax cannot express CHECK constraints, so migrations add
+  them by hand: `users_email_normalized_check`,
   `products_name_not_blank_check`, `products_price_non_negative_check`, and
-  `cart_items_quantity_positive_check`. `test/database.e2e-spec.ts` verifies them
-  against PostgreSQL. Prisma Migrate ignores CHECK constraints when diffing, so
-  later generated migrations keep them. Never use `db push`, because it would
-  skip them.
+  `cart_items_quantity_positive_check`, plus Phase 2 campaign, inventory,
+  order-item and reservation constraints. PostgreSQL integration tests verify
+  them. Prisma Migrate ignores CHECK constraints when diffing, so later
+  generated migrations keep them. Never use `db push`, because it would skip
+  them.
 - If cart mutations are introduced later, validate product eligibility and use
   atomic writes/transactions for quantity changes and concurrent cart creation.
   CartItem changes do not automatically update the parent Cart's `updated_at`;
@@ -103,7 +117,9 @@ For development/test scenarios, `pnpm db:seed` restores seeded rows and keeps
 unrelated rows, `pnpm db:reset` deletes all rows, and `pnpm db:reseed` deletes
 all rows before seeding. Use reset/reseed only on disposable databases; see
 the [seed safety rules](../README.md#development-and-test-data). Campaign,
-inventory, reservation, and order seed data are not yet implemented.
+and inventory scenarios are now created when absent. Their settings/counters
+are preserved by ordinary seeding; only reset/reseed starts fresh scenarios.
+Orders and reservations are never seeded.
 
 ---
 
@@ -215,12 +231,12 @@ Represents a flash sale campaign.
 | product_id            | UUID          | FK products(id) |
 | name                  | VARCHAR(255)  | NOT NULL        |
 | sale_price            | DECIMAL(12,2) | NOT NULL        |
-| start_at              | TIMESTAMP     | NOT NULL        |
-| end_at                | TIMESTAMP     | NOT NULL        |
-| max_quantity_per_user | INTEGER       | NOT NULL        |
-| status                | VARCHAR(20)   | NOT NULL        |
-| created_at            | TIMESTAMP     | NOT NULL        |
-| updated_at            | TIMESTAMP     | NOT NULL        |
+| start_at              | TIMESTAMPTZ(3)    | NOT NULL              |
+| end_at                | TIMESTAMPTZ(3)    | NOT NULL              |
+| max_quantity_per_user | INTEGER           | NOT NULL              |
+| status                | flash_sale_status | NOT NULL, DEFAULT DRAFT |
+| created_at            | TIMESTAMPTZ(3)    | NOT NULL              |
+| updated_at            | TIMESTAMPTZ(3)    | NOT NULL              |
 
 ### Status
 
@@ -307,13 +323,14 @@ Tracks temporarily reserved inventory.
 | Column        | Type        | Constraints |
 | ------------- | ----------- | ----------- |
 | id            | UUID        | PK          |
+| order_id      | UUID        | FK, UNIQUE  |
 | flash_sale_id | UUID        | FK          |
 | user_id       | UUID        | FK          |
 | quantity      | INTEGER     | NOT NULL    |
-| status        | VARCHAR(20) | NOT NULL    |
-| expires_at    | TIMESTAMP   | NOT NULL    |
-| created_at    | TIMESTAMP   | NOT NULL    |
-| updated_at    | TIMESTAMP   | NOT NULL    |
+| status        | reservation_status | NOT NULL, DEFAULT ACTIVE |
+| expires_at    | TIMESTAMPTZ(3) | NOT NULL    |
+| created_at    | TIMESTAMPTZ(3) | NOT NULL    |
+| updated_at    | TIMESTAMPTZ(3) | NOT NULL    |
 
 ### Status
 
@@ -329,6 +346,7 @@ EXPIRED
 ```sql
 flash_sale_id -> flash_sales.id
 user_id -> users.id
+(order_id, user_id, flash_sale_id) -> orders.(id, user_id, flash_sale_id)
 ```
 
 ### Indexes
@@ -361,14 +379,12 @@ Represents a purchase attempt.
 | Column          | Type          | Constraints |
 | --------------- | ------------- | ----------- |
 | id              | UUID          | PK          |
-| reservation_id  | UUID          | FK, UNIQUE  |
 | user_id         | UUID          | FK          |
 | flash_sale_id   | UUID          | FK          |
 | total_amount    | DECIMAL(12,2) | NOT NULL    |
-| idempotency_key | VARCHAR(255)  | NOT NULL    |
-| status          | VARCHAR(20)   | NOT NULL    |
-| created_at      | TIMESTAMP     | NOT NULL    |
-| updated_at      | TIMESTAMP     | NOT NULL    |
+| status          | order_status   | NOT NULL, DEFAULT PENDING |
+| created_at      | TIMESTAMPTZ(3) | NOT NULL    |
+| updated_at      | TIMESTAMPTZ(3) | NOT NULL    |
 
 ### Status
 
@@ -382,7 +398,6 @@ EXPIRED
 ### Foreign Keys
 
 ```sql
-reservation_id -> inventory_reservations.id
 user_id -> users.id
 flash_sale_id -> flash_sales.id
 ```
@@ -390,12 +405,7 @@ flash_sale_id -> flash_sales.id
 ### Unique Constraints
 
 ```sql
-UNIQUE(reservation_id)
-
-UNIQUE(
-    user_id,
-    idempotency_key
-)
+UNIQUE(id, user_id, flash_sale_id)
 ```
 
 ### Indexes
@@ -410,7 +420,7 @@ INDEX(user_id, status)
 
 ### Notes
 
-The unique constraint:
+Phase 3 will add `idempotency_key` and the unique constraint:
 
 ```sql
 (user_id, idempotency_key)
@@ -581,20 +591,21 @@ must never create a second order.
 
 # 5. Implementation Scope
 
-Required for Phase 1:
+Implemented through Phase 2:
 
 - users
 - products
 - carts
 - cart_items
-
-Later phases only:
-
 - flash_sales
 - flash_sale_inventories
 - inventory_reservations
 - orders
 - order_items
+
+The Phase 2 purchase endpoint creates pending orders and active reservations.
+Reservation confirmation, cancellation, release and expiry transitions remain
+future lifecycle work.
 
 ---
 

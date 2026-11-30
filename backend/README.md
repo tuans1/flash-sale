@@ -56,6 +56,49 @@ Seed and reset run only against `localhost`, `127.0.0.1` or `[::1]`, and never w
 | `erin@flash-sale.test` | Free item, most expensive item, quantity 10 |
 | `loadtest-0001` … `loadtest-1000@flash-sale.test` | Concurrent sign-in / load tests, no carts |
 | 12 products (`20000000-0000-4000-8000-0000000000NN`) | 10 ACTIVE (prices 0.00 – 3999.00, one without description), 2 INACTIVE |
+| 10 campaigns (`30000000-0000-4000-8000-0000000000NN`) | Active, low stock, empty stock, scheduled, ended, cancelled, inactive product, not started, elapsed, draft |
+
+Campaigns and their inventory are **created only when missing**. Re-running
+`pnpm db:seed` does not replenish inventory or change existing campaign settings,
+orders, or reservations. Use `pnpm db:reseed` only on a disposable database to
+start those scenarios again. The active scenario has 100 units and a per-user
+limit of 2; low stock has 3 units and a limit of 5. Campaigns 1–3 and 6–7/10 use
+the 2020–2099 time window; 4/8 are in 2099–2100 and 5/9 are in 2019–2020.
+
+## Phase 2 API
+
+Apply migrations and seed first. Every route below requires
+`Authorization: Bearer <accessToken>` from `POST /auth/login`.
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET | `/flash-sales` | Paginated seeded campaigns, product visibility and inventory counters |
+| GET | `/flash-sales/:id` | Campaign details |
+| POST | `/flash-sales/:id/purchase` | Body: `{ "quantity": 1 }`; creates a pending order and active reservation (201) |
+| GET | `/orders` | Only the signed-in user's order history |
+| GET | `/orders/:id` | Only the signed-in user's order; other users' IDs return 404 |
+
+Lists return `{ items, total, page, pageSize }`; `page` defaults to 1 (maximum
+1,000,000) and `pageSize` to 20 (maximum 100). Money fields are decimal strings,
+for example `"199.99"`. A purchase response includes `id`, `flashSaleId`,
+`status`, `totalAmount`, timestamps, one item with product name/price snapshots,
+and `reservation: { id, quantity, status, expiresAt }`.
+
+Purchasing checks ACTIVE campaign and product status, `startAt <= now < endAt`,
+available stock, and the cumulative per-user limit (ACTIVE plus CONFIRMED
+reservations). Invalid input returns 400, missing resources 404, and campaign,
+stock or limit conflicts 409. Clients cannot supply a user ID, price or total.
+Inventory changes, order/item creation and reservation creation commit or roll
+back together. Carts are not involved.
+
+Current boundaries:
+
+- No idempotency key handling yet (Phase 3). Retrying a purchase can create
+  another order and consume additional stock; clients must not automatically retry.
+- Reservations record a 15-minute expiry, but no expiry/release worker runs yet
+  (Phase 5). Elapsed ACTIVE reservations still hold stock and count toward limits.
+- Confirmation/cancellation APIs, Redis, administration CRUD and load testing
+  are not included in this phase.
 
 ## Compile and run the project
 

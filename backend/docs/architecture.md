@@ -129,8 +129,37 @@ Seeded products, users, carts, and cart items come from `prisma/seed/data.ts`.
 `pnpm db:reseed` deletes all rows and seeds again, and `pnpm db:reset` only
 deletes rows. Use reset/reseed only on disposable development/test databases;
 see the [seed safety rules](../README.md#development-and-test-data).
-Campaign and inventory seed data must be added after their tables exist. No
-administrative CRUD APIs are needed to prepare or reset test scenarios.
+Phase 2 adds ten campaign/inventory scenarios. Unlike catalog/cart data,
+campaigns and inventory are create-only: ordinary seeding never replenishes
+stock or changes an existing campaign. Orders and reservations are not seeded.
+No administrative CRUD APIs are needed to prepare or reset test scenarios.
+
+## Phase 2 - Order Flow
+
+- `FlashSalesModule` owns campaign reads and purchase eligibility: campaign and
+  product must be ACTIVE, and the current instant must be in `[startAt, endAt)`.
+- `OrdersModule` exposes `POST /flash-sales/:id/purchase`, `GET /orders`, and
+  `GET /orders/:id`. Identity comes from `@CurrentUser('id')`, never the body.
+  Order reads always filter by that user; another user's order answers 404.
+- `InventoryModule` performs a conditional decrement of available stock and
+  increment of reserved stock. `ReservationsModule` checks the cumulative
+  ACTIVE/CONFIRMED reservation quantity and creates the ACTIVE reservation.
+- `OrdersService` coordinates all writes in one Prisma transaction: load and
+  validate campaign, reserve inventory, recheck campaign time after any lock
+  wait, create the order/item snapshots, and create its reservation. Any error
+  rolls back every write. The inventory update holds the campaign inventory row
+  lock until commit, also serializing the cumulative per-user limit check.
+- Prices and totals use Prisma Decimal; response mappers expose two-decimal
+  strings. Snapshots retain the original product name and campaign sale price.
+- Database CHECKs enforce valid campaign periods, positive prices/quantities,
+  non-negative balanced inventory and correct item subtotals. A composite
+  reservation-to-order FK enforces matching user/campaign identity. The
+  composite unique indexes on both sides are required by Prisma for that 1:1
+  relation; `order_id` is also unique independently.
+- Phase 3 still owns idempotency and extensive concurrency testing. Phase 5
+  owns expiry processing: reservations record a 15-minute `expiresAt`, but
+  remain ACTIVE and counted until explicitly transitioned in a later phase.
+  No confirmation/cancellation endpoints, Redis or background workers exist yet.
 
 ## Current
 

@@ -81,7 +81,8 @@ purchase flow does not depend on a cart.
 Development/test seed data will define campaigns, their start and end times,
 sale prices, inventory, and maximum quantity per user. Campaign administration
 and inventory CRUD APIs are out of scope. Extend the seed when the corresponding
-tables are implemented; they do not exist in the current seed.
+tables are implemented. Phase 2 now seeds ten campaign/inventory scenarios;
+orders and reservations are created by the purchase flow.
 
 Only active campaigns can accept purchase requests.
 
@@ -340,6 +341,12 @@ The initial version does not include:
 - Inventory management
 - Flash sale campaign validation and seeded campaign/inventory scenarios
 - Purchase API
+
+Implemented: authenticated campaign reads, `POST /flash-sales/:id/purchase`,
+and owner-scoped order history/details. See the [API and current boundaries](../README.md#phase-2-api).
+Purchases use a PostgreSQL transaction and a conditional inventory update as a
+correctness baseline. Full concurrency/load testing and idempotency remain
+Phase 3; recording reservation expiry does not introduce the Phase 5 worker.
 
 ### Phase 3 - Concurrency
 

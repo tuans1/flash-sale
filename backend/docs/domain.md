@@ -25,10 +25,10 @@ Key learning areas:
 The domain is intentionally simplified to focus on flash sale processing and concurrency.
 
 The sections below describe the long-term domain. The current implementation is
-Phase 1 - Foundation: Authentication and User, with Product, Cart, and CartItem
-persisted for seeded scenarios. See [the Phase 1 schema](../prisma/schema.prisma)
-and section 13 for implementation boundaries. Future relationships are not
-included in that schema.
+Phase 2 - Order Flow: Authentication and User, seeded products/carts/campaigns
+and inventory, plus orders/items/reservations created by the purchase flow.
+See [the current schema](../prisma/schema.prisma) and section 13 for boundaries.
+Idempotency and reservation lifecycle processing remain future work.
 
 Out of scope for the initial version:
 
@@ -447,7 +447,7 @@ Cart does not reserve inventory.
 ## Business Rules
 
 - One active cart per user.
-- Phase 1 stores at most one cart per user. Seed data can provide a populated,
+- The schema stores at most one cart per user. Seed data can provide a populated,
   empty, or absent cart; there is no cart status or archived-cart history.
 - Deleting a User deletes its Cart and CartItems. Deleting a Cart deletes its
   CartItems.
@@ -577,7 +577,7 @@ Released and expired reservations do not count toward the purchase limit.
 
 # 13. Implementation Phases
 
-## Phase 1 - Foundation (Current)
+## Phase 1 - Foundation (Completed)
 
 - Authentication
 - User
@@ -591,18 +591,30 @@ ProductStatus as the only enum. Products and optional carts are supplied by
 development/test seed data. Product reads may be added when needed, but product
 and cart CRUD APIs are not required; purchasing does not depend on a cart.
 
-## Later Phases
+## Phase 2 - Order Flow (Current)
 
 - FlashSale
 - FlashSaleInventory
 - InventoryReservation
 - Order
 - OrderItem
-- Redis and concurrency optimizations
 
-When campaign and inventory tables are introduced, extend the seed with test
-scenarios instead of building administration CRUD. Orders and reservations are
-created and transitioned by the purchase flow, not generic CRUD endpoints.
+Campaign and inventory scenarios are seeded, without administration CRUD.
+Purchasing creates a PENDING order, one item with immutable snapshots and an
+ACTIVE reservation in a single transaction. Order reads are owner-scoped.
+Campaign/product status, time boundaries, available stock and cumulative
+per-user limits are enforced. Confirmation/cancellation transitions are not yet
+exposed.
+
+## Later Phases
+
+- Phase 3: idempotency keys and extensive concurrency testing. The current
+  schema intentionally has no `idempotencyKey`; retries are not deduplicated.
+- Phase 4: Redis and performance optimizations.
+- Phase 5: reservation expiration/release and background processing.
+  Phase 2 records a 15-minute expiry but does not automatically transition
+  reservations. Elapsed ACTIVE reservations continue holding inventory and
+  counting toward the purchase limit until a later lifecycle implementation.
 
 ## Out of Scope
 
