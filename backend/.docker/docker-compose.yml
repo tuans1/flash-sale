@@ -18,5 +18,27 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:7.4-alpine
+    container_name: flash-sale-redis
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  k6:
+    image: grafana/k6:1.4.0
+    profiles: ['tools']
+    volumes:
+      - ../tools/k6:/scripts:ro
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    environment:
+      BASE_URL: ${K6_BASE_URL:-http://host.docker.internal:3000}
+
 volumes:
   postgres-data:

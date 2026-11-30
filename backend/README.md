@@ -144,6 +144,53 @@ Current boundaries:
   are not included in this phase. Transactions retain Prisma's default pool-wait
   and execution timeouts; this phase does not promise unlimited retry throughput.
 
+## Phase 4 preparation (tooling only)
+
+Prerequisites: Node.js 24, pnpm and a running Docker Desktop using Linux
+containers. Redis and k6 run through Compose; no Windows Redis or global k6
+installation is needed.
+
+```powershell
+pnpm install
+pnpm run tools:redis:up
+pnpm run tools:redis:check
+pnpm run tools:k6 version
+```
+
+`tools:redis:check` uses `REDIS_URL` from the process environment or `.env`
+(default `redis://127.0.0.1:6379`). It verifies a real cache-manager/Keyv
+write/read and TTL expiry using a random, short-lived key. It never flushes
+Redis. Redis is bound to localhost, without authentication or persistence:
+this configuration is for local development, not public deployment.
+
+To check k6 HTTP connectivity, start the migrated backend with valid
+`DATABASE_URL` and `JWT_SECRET`, then use another terminal:
+
+```powershell
+pnpm run tools:k6:smoke
+# If the backend uses another port:
+$env:K6_BASE_URL = 'http://host.docker.internal:3001'
+pnpm run tools:k6:smoke
+```
+
+The smoke check makes one request to the public `/` route and requires HTTP
+200. k6 runs in Docker, so its URL uses `host.docker.internal`, not `localhost`.
+This is not the 1,000-buyer load test.
+
+Installed building blocks: `@nestjs/throttler`, `@nestjs/cache-manager`,
+`cache-manager`, `keyv` and `@keyv/redis`. Keyv and its Redis adapter use matching
+v5 releases. No cache interceptor, rate-limit guard or Redis dependency has
+been registered in the application yet; Phase 3 behavior is unchanged.
+The community throttler Redis adapter is not installed because its published
+peer dependencies do not include Nest 12. Shared rate-limit storage, query
+optimization and purchase load scenarios still belong to Phase 4.
+
+To stop only Redis without affecting PostgreSQL:
+
+```powershell
+docker compose -f .docker\docker-compose.yml stop redis
+```
+
 ## Compile and run the project
 
 ```bash

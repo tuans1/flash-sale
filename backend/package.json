@@ -26,17 +26,26 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "db:reset": "tsx prisma/seed/reset.ts",
-    "db:reseed": "tsx prisma/seed/seed.ts --reset"
+    "db:reseed": "tsx prisma/seed/seed.ts --reset",
+    "tools:redis:up": "docker compose -f .docker/docker-compose.yml up -d --wait redis",
+    "tools:redis:check": "node --env-file-if-exists=.env tools/check-redis.mjs",
+    "tools:k6": "docker compose -f .docker/docker-compose.yml run --rm -T k6",
+    "tools:k6:smoke": "pnpm run tools:k6 run /scripts/smoke.js"
   },
   "dependencies": {
     "@nestjs/authentication": "^0.1.8",
+    "@nestjs/cache-manager": "^12.0.5",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
     "@nestjs/platform-express": "^12.0.1",
+    "@nestjs/throttler": "^6.8.0",
+    "@keyv/redis": "^5.1.6",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "bcrypt": "^6.0.0",
+    "cache-manager": "^7.2.9",
+    "keyv": "^5.6.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "zod": "^4.6.7"
