@@ -614,7 +614,7 @@ Campaign/product status, time boundaries, available stock and cumulative
 per-user limits are enforced. Confirmation/cancellation transitions are not yet
 exposed.
 
-## Phase 3 - Concurrency (Current)
+## Phase 3 - Concurrency (Completed)
 
 - Atomic conditional stock updates and cumulative per-user limits in one
   READ COMMITTED PostgreSQL transaction.
@@ -623,9 +623,18 @@ exposed.
 - Real database concurrency tests for same-key retries, conflicting payloads,
   overselling prevention, cumulative limits and rollback/retry.
 
+## Phase 4 - Performance (Current)
+
+- No new entities or business rules. Redis stores only rate-limit counters and
+  short-lived campaign read caches; stock, orders and reservations stay in
+  PostgreSQL, and purchase decisions never read Redis.
+- Displayed inventory counters may lag by up to the cache TTL (2 s).
+- The cumulative per-user limit is serialized per user and campaign, and the
+  inventory row is updated last; invariants and API outcomes are unchanged.
+- Too many requests answer 429 before any business rule is evaluated.
+
 ## Later Phases
 
-- Phase 4: Redis and performance optimizations.
 - Phase 5: reservation expiration/release and background processing.
   Phase 2 records a 15-minute expiry but does not automatically transition
   reservations. Elapsed ACTIVE reservations continue holding inventory and

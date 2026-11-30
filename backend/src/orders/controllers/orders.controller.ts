@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
+import { RateLimit } from '../../rate-limit/rate-limit.decorator.js';
 import {
   paginationSchema,
   type PaginationDto,
@@ -25,6 +26,7 @@ import { OrdersService } from '../services/orders.service.js';
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
 
+  @RateLimit('purchase')
   @Post('flash-sales/:id/purchase')
   purchase(
     @CurrentUser('id') userId: string,

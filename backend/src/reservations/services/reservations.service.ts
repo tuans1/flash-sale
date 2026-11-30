@@ -19,8 +19,14 @@ export class ReservationsService {
     tx: Prisma.TransactionClient,
     { maxQuantityPerUser, now, ...data }: ReserveOrder,
   ) {
-    // The caller must reserve inventory first, holding the campaign inventory
-    // row lock until commit so purchases cannot race this cumulative limit.
+    // Serializes one user's purchases of one campaign (on every instance) so
+    // the cumulative limit cannot race, without holding the shared inventory
+    // row lock. Callers take the inventory row lock only afterwards.
+    await tx.$queryRaw`
+      SELECT 1 AS locked FROM pg_advisory_xact_lock(
+        hashtextextended(${`purchase-limit:${data.userId}:${data.flashSaleId}`}, 0)
+      )
+    `;
     const purchased = await tx.inventoryReservation.aggregate({
       where: {
         userId: data.userId,

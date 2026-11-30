@@ -141,10 +141,10 @@ Current boundaries:
 - Reservations record a 15-minute expiry, but no expiry/release worker runs yet
   (Phase 5). Elapsed ACTIVE reservations still hold stock and count toward limits.
 - Confirmation/cancellation APIs, Redis, administration CRUD and load testing
-  are not included in this phase. Transactions retain Prisma's default pool-wait
-  and execution timeouts; this phase does not promise unlimited retry throughput.
+  are not included in this phase. (Phase 4 adds Redis and load testing and
+  replaces Prisma's default transaction timeouts, see below.)
 
-## Phase 4 preparation (tooling only)
+## Phase 4 - Performance
 
 Prerequisites: Node.js 24, pnpm and a running Docker Desktop using Linux
 containers. Redis and k6 run through Compose; no Windows Redis or global k6
@@ -152,10 +152,130 @@ installation is needed.
 
 ```powershell
 pnpm install
-pnpm run tools:redis:up
+pnpm run tools:redis:up     # Redis is now required to start the backend
 pnpm run tools:redis:check
 pnpm run tools:k6 version
 ```
+
+### Breaking and operational changes
+
+- **`REDIS_URL` is required** (`redis://` or `rediss://`). The app pings Redis at
+  startup and exits within a few seconds if it is unreachable. Once running,
+  Redis failures **fail open**: rate limiting is skipped and campaign reads go
+  to PostgreSQL (warnings are logged at most every 10 s). Redis never holds
+  stock, orders or reservations; PostgreSQL stays the source of truth.
+- e2e tests also need Redis (`pnpm run tools:redis:up`). They use the key prefix
+  `flash-sale-e2e:`, disable the read cache and raise rate limits, except in
+  `test/performance.e2e-spec.ts`, which tests Phase 4 behavior explicitly.
+- New optional settings (defaults in [`.env.example`](.env.example)):
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `REDIS_KEY_PREFIX` | `flash-sale:` | Prefix of every Redis key (rate limits and cache) |
+| `DATABASE_POOL_SIZE` | `10` | PostgreSQL connections per application instance |
+| `FLASH_SALE_CACHE_TTL_MS` | `2000` | Read cache TTL for `GET /flash-sales[/:id]`; `0` disables it |
+| `RATE_LIMIT_GLOBAL_LIMIT` | `100` | Requests per 60 s per user (per IP when anonymous), every route |
+| `RATE_LIMIT_AUTH_LIMIT` | `10` | `POST /auth/login` + `/auth/register` combined per IP per 60 s |
+| `RATE_LIMIT_PURCHASE_LIMIT` | `5` | Purchases per user per 10 s, across all campaigns |
+
+### Rate limiting (HTTP 429)
+
+Counters live in Redis, so limits are shared by every application instance.
+Each limit is a fixed window (atomic Lua `INCR` + `PEXPIRE`); a client can send
+up to twice the limit around a window boundary. Exceeding a limit returns:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After-auth: 60
+
+{"statusCode":429,"message":"Too many requests, please retry later"}
+```
+
+Responses carry `X-RateLimit-Limit|Remaining|Reset` for the global limit and
+`-auth` / `-purchase` suffixed variants for those limits; the retry header is
+`Retry-After` for the global limit and `Retry-After-auth` /
+`Retry-After-purchase` otherwise (seconds). Requests rejected with 401 by the
+authentication guard are not counted. Retrying a keyed purchase after a 429 is
+safe: rate-limited requests never reach the purchase transaction.
+
+The client IP is the socket address: `trust proxy` is not configured, so behind
+a reverse proxy every anonymous client shares the proxy's IP bucket.
+
+### Campaign read cache
+
+`GET /flash-sales` and `GET /flash-sales/:id` are cached in Redis per page/size
+and per ID for `FLASH_SALE_CACHE_TTL_MS` (2 s), so inventory counters shown to
+clients may lag by up to that long. 404s are not cached. **Purchases never read
+the cache**: campaign status, time window and stock are always checked in
+PostgreSQL, so a stale cache can only show outdated numbers, not oversell.
+
+### Purchase transaction
+
+The purchase stays one READ COMMITTED transaction (same API, status codes and
+idempotency behavior as Phase 3), reordered to shorten the hot-row lock:
+
+1. Idempotency-key advisory lock and replay (unchanged).
+2. Campaign/product eligibility, quantity and total checks.
+3. **Sold-out pre-check** on the snapshot read: rejects with 409 without any
+   lock or write. It can only be stale towards "available" in this phase.
+4. Order and item inserts, then the reservation insert, which now takes a
+   per-user-and-campaign advisory lock before the cumulative-limit check
+   (previously the inventory row lock serialized those checks).
+5. **Conditional inventory update last**, so the shared inventory row is locked
+   only for that update and the commit. It remains the authoritative stock check.
+
+Lock order is always key lock → user/campaign lock → inventory row, which avoids
+deadlocks. Transactions may wait up to 10 s for a pooled connection and run up to
+10 s (Prisma defaults were 2 s / 5 s). Exceeding either returns **503**
+(`Purchase could not be processed in time, please retry`) and commits nothing.
+
+### 1,000-buyer load test
+
+```powershell
+pnpm run db:seed          # once: 1,000 loadtest users and the active campaign
+pnpm run loadtest:reset   # before every run: restores campaign 30000000-…-0001 to 100 units
+pnpm run build
+# Every login comes from one IP, so raise these two limits for the test backend only:
+$env:RATE_LIMIT_AUTH_LIMIT = '5000'; $env:RATE_LIMIT_GLOBAL_LIMIT = '5000'
+$env:NODE_ENV = 'production'; node dist/main.js
+# In another terminal:
+pnpm run tools:k6:purchase
+```
+
+`loadtest:reset` deletes only that campaign's orders (with their items and
+reservations) and refuses non-local databases like the seed scripts.
+[`tools/k6/purchase.js`](tools/k6/purchase.js) logs in 1,000 buyers, opens their
+connections during a 2 s warm-up, then fires 1,000 one-unit purchases at the
+same instant, and retries each with the same `Idempotency-Key`. Thresholds:
+at most 100 created, only 201/409 responses, every retry replays its first
+outcome (same order ID), inventory consistent and sold out, purchase p95 < 10 s.
+Override with `pnpm run tools:k6 run -e PURCHASE_P95_MS=5000 /scripts/purchase.js`
+(also `BUYERS`, `STOCK`, `FLASH_SALE_ID`, `WARMUP_WINDOW_MS`).
+
+Measured on a Windows developer machine (one Node process, pool 10, Docker
+Desktop PostgreSQL/Redis), three consecutive runs:
+
+| Metric | Result |
+| --- | --- |
+| Purchases created / rejected (409) / other | 100 / 900 / 0 in every run |
+| Idempotency or inventory violations | 0 (final: 0 available, 100 reserved) |
+| Purchase latency, first attempt | median 2.2–5.2 s, p95 3.0–6.8 s |
+| Throughput of the burst | roughly 150–330 purchase requests/s (1,000 requests / slowest response) |
+
+Bottleneck: the single Node.js process is CPU bound, not PostgreSQL locks. Without
+contention a rejected purchase takes about 12 ms and a public route about 3 ms,
+while a PostgreSQL round trip takes 0.4 ms; trying a pool of 20 showed no clear
+gain. Scale out with more instances (rate limits are already shared through Redis).
+Opening 1,000 new TCP connections at once caused `connection refused` from the
+Windows host accept backlog, which is why the script warms connections first.
+
+Known limitations: fixed-window limits; fail-open means no rate limiting while
+Redis is down; no per-command Redis timeout (a connected but hung Redis can still
+delay requests); concurrent cache misses all query PostgreSQL (no stampede
+protection); once Phase 5 releases stock, the sold-out pre-check may rarely
+return a false 409 for stock released a moment earlier.
+
+### Tooling
 
 `tools:redis:check` uses `REDIS_URL` from the process environment or `.env`
 (default `redis://127.0.0.1:6379`). It verifies a real cache-manager/Keyv
@@ -164,26 +284,24 @@ Redis. Redis is bound to localhost, without authentication or persistence:
 this configuration is for local development, not public deployment.
 
 To check k6 HTTP connectivity, start the migrated backend with valid
-`DATABASE_URL` and `JWT_SECRET`, then use another terminal:
+`DATABASE_URL`, `JWT_SECRET` and `REDIS_URL`, then use another terminal:
 
 ```powershell
 pnpm run tools:k6:smoke
-# If the backend uses another port:
+# If the backend uses another port (also applies to tools:k6:purchase):
 $env:K6_BASE_URL = 'http://host.docker.internal:3001'
 pnpm run tools:k6:smoke
 ```
 
 The smoke check makes one request to the public `/` route and requires HTTP
 200. k6 runs in Docker, so its URL uses `host.docker.internal`, not `localhost`.
-This is not the 1,000-buyer load test.
 
-Installed building blocks: `@nestjs/throttler`, `@nestjs/cache-manager`,
-`cache-manager`, `keyv` and `@keyv/redis`. Keyv and its Redis adapter use matching
-v5 releases. No cache interceptor, rate-limit guard or Redis dependency has
-been registered in the application yet; Phase 3 behavior is unchanged.
-The community throttler Redis adapter is not installed because its published
-peer dependencies do not include Nest 12. Shared rate-limit storage, query
-optimization and purchase load scenarios still belong to Phase 4.
+Rate limiting uses `@nestjs/throttler` with an in-repo Redis storage
+([`src/rate-limit/redis-throttler.storage.ts`](src/rate-limit/redis-throttler.storage.ts))
+on `@redis/client`; the community throttler Redis adapter is not used because
+its published peer dependencies do not include Nest 12. The read cache uses
+`@nestjs/cache-manager` with `@keyv/redis` on its own Redis connection, because
+cache-manager closes its store on shutdown.
 
 To stop only Redis without affecting PostgreSQL:
 

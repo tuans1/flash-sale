@@ -361,7 +361,7 @@ same-key/different-payload reuse. Existing unkeyed requests remain independent.
 Real PostgreSQL tests cover retries across two application instances,
 overselling prevention, cumulative user limits and rollback/retry. See the
 [Phase 3 API contract and limits](../README.md#phase-3---concurrency-and-idempotency).
-The 1,000-request performance target is still to be validated in Phase 4.
+The 1,000-request performance target was validated in Phase 4.
 
 ### Phase 4 - Performance
 
@@ -369,6 +369,15 @@ The 1,000-request performance target is still to be validated in Phase 4.
 - Query optimization
 - Rate limiting
 - k6 load testing
+
+Implemented: required Redis with fail-open behavior after startup, Redis-backed
+rate limits shared across instances (global, auth, purchase; 429 with
+`Retry-After-*`), a 2-second Redis read cache for campaign reads only, a
+purchase transaction that locks the inventory row last and rejects sold-out
+requests without writes, configurable pool size and 10-second transaction
+limits (503 on timeout). A k6 test of 1,000 buyers for 100 units, with
+idempotent retries, produced 100 orders, 900 business 409s and no errors. See
+[Phase 4 results, bottlenecks and limits](../README.md#phase-4---performance).
 
 ### Phase 5 - Advanced Processing
 

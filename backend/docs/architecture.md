@@ -118,7 +118,7 @@ Prisma 7 requires.
   user's token stops working at once.
 - Known limitations, accepted for Phase 1:
   - register answers 409 for an existing email, which reveals that it exists
-  - there is no rate limiting on login yet
+  - there is no rate limiting on login yet (added in Phase 4)
   - an access token can't be revoked before it expires
   - there is no RBAC: any signed-in user can look up any user
 
@@ -184,7 +184,36 @@ No administrative CRUD APIs are needed to prepare or reset test scenarios.
   instances, payload conflicts, user scoping, 24 buyers for 10 units,
   cumulative-limit races, rollback/retry, and database uniqueness/format checks.
   Phase 4 still owns k6/1,000-request performance testing. Default Prisma
-  transaction timeouts remain unchanged.
+  transaction timeouts remain unchanged (superseded in Phase 4).
+
+## Phase 4 - Performance
+
+- `RedisModule` creates one shared `@redis/client` connection (`REDIS_CLIENT`)
+  and pings it during bootstrap: `REDIS_URL` is required and the app fails fast
+  when Redis is unreachable. Commands fail immediately while disconnected
+  (offline queue disabled), so Redis outages after startup fail open.
+- `RateLimitModule` registers `@nestjs/throttler` as a global guard after the
+  authentication guard. Three named limits share one Redis storage: `default`
+  (every route, per user or per IP when anonymous), `auth` (login/register per
+  IP, opt-in with `@RateLimit('auth')`) and `purchase` (per user, opt-in with
+  `@RateLimit('purchase')`). Keys are `{limit}:{tracker}`, not per route, so a
+  limit covers all its routes and campaigns. The storage is an atomic Lua
+  fixed window in Redis, shared by every instance; Redis errors skip limiting.
+- `FlashSalesModule` caches the two public reads with `@nestjs/cache-manager`
+  and `@keyv/redis` on a separate connection (cache-manager disconnects its
+  store on shutdown), for `FLASH_SALE_CACHE_TTL_MS`. Cache errors fall back to
+  PostgreSQL. `findForPurchase` never uses the cache: Redis is not involved in
+  any purchase decision.
+- The purchase transaction keeps Phase 3 guarantees but defers the hot-row
+  lock: key lock and replay, eligibility, a lock-free sold-out pre-check,
+  order/item insert, reservation insert, then the conditional inventory update.
+  The cumulative limit is serialized by its own advisory lock on user and
+  campaign instead of the inventory row. Lock order is key → user/campaign →
+  inventory row. Transactions use a 10 s pool wait and 10 s timeout; Prisma
+  P2028 maps to 503.
+- `DATABASE_POOL_SIZE` sets the `PrismaPg` pool. k6 (`tools/k6/purchase.js`)
+  validates 1,000 buyers against 100 units, including idempotent retries; the
+  measured bottleneck is CPU in the single Node.js process (README).
 
 ## Current
 

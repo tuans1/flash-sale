@@ -10,6 +10,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { UsersModule } from './users/users.module.js';
 import { FlashSalesModule } from './flash-sales/flash-sales.module.js';
 import { OrdersModule } from './orders/orders.module.js';
+import { RateLimitModule } from './rate-limit/rate-limit.module.js';
 
 @Module({
   imports: [
@@ -27,6 +28,8 @@ import { OrdersModule } from './orders/orders.module.js';
       }),
     }),
     DatabaseModule,
+    // After AuthenticationModule so limits can track the signed-in user.
+    RateLimitModule,
     UsersModule,
     AuthModule,
     FlashSalesModule,
