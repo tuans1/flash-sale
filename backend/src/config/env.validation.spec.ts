@@ -25,6 +25,7 @@ describe('validateEnv', () => {
       RATE_LIMIT_GLOBAL_LIMIT: 100,
       RATE_LIMIT_AUTH_LIMIT: 10,
       RATE_LIMIT_PURCHASE_LIMIT: 5,
+      RESERVATION_EXPIRY_ENABLED: true,
     });
     expect(
       validateEnv({
@@ -32,10 +33,12 @@ describe('validateEnv', () => {
         REDIS_URL: 'rediss://user:pass@cache.example:6380',
         FLASH_SALE_CACHE_TTL_MS: '0',
         RATE_LIMIT_AUTH_LIMIT: '1000',
+        RESERVATION_EXPIRY_ENABLED: 'false',
       }),
     ).toMatchObject({
       FLASH_SALE_CACHE_TTL_MS: 0,
       RATE_LIMIT_AUTH_LIMIT: 1000,
+      RESERVATION_EXPIRY_ENABLED: false,
     });
   });
 
@@ -64,6 +67,10 @@ describe('validateEnv', () => {
     [
       { ...valid, FLASH_SALE_CACHE_TTL_MS: '1.5' },
       'FLASH_SALE_CACHE_TTL_MS must be an integer >= 0',
+    ],
+    [
+      { ...valid, RESERVATION_EXPIRY_ENABLED: 'yes' },
+      'RESERVATION_EXPIRY_ENABLED must be true or false',
     ],
   ])('rejects %j', (config, message) => {
     expect(() => validateEnv(config)).toThrow(message);

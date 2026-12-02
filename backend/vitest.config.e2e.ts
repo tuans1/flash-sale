@@ -16,6 +16,7 @@ export default defineConfig({
       JWT_SECRET: 'e2e-test-only-secret-at-least-32-bytes',
       REDIS_URL: 'redis://127.0.0.1:6379',
       ...loadEnv('test', process.cwd(), ''),
+      RESERVATION_EXPIRY_ENABLED: 'false',
       REDIS_KEY_PREFIX: 'flash-sale-e2e:',
       FLASH_SALE_CACHE_TTL_MS: '0',
       RATE_LIMIT_GLOBAL_LIMIT: '1000000',

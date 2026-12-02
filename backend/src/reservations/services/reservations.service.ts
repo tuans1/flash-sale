@@ -15,6 +15,20 @@ interface ReserveOrder {
 
 @Injectable()
 export class ReservationsService {
+  async transition(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    status: 'CONFIRMED' | 'RELEASED' | 'EXPIRED',
+  ): Promise<void> {
+    const { count } = await tx.inventoryReservation.updateMany({
+      where: { orderId, status: 'ACTIVE' },
+      data: { status },
+    });
+    if (count !== 1) {
+      throw new Error(`Order ${orderId} has no active reservation`);
+    }
+  }
+
   async create(
     tx: Prisma.TransactionClient,
     { maxQuantityPerUser, now, ...data }: ReserveOrder,

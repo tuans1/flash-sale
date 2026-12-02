@@ -19,4 +19,26 @@ export class InventoryService {
       throw new ConflictException('Insufficient flash sale inventory');
     }
   }
+
+  async settle(
+    tx: Prisma.TransactionClient,
+    flashSaleId: string,
+    quantity: number,
+    action: 'confirm' | 'release',
+  ): Promise<void> {
+    const { count } = await tx.flashSaleInventory.updateMany({
+      where: { flashSaleId, reservedQuantity: { gte: quantity } },
+      data: {
+        reservedQuantity: { decrement: quantity },
+        ...(action === 'confirm'
+          ? { soldQuantity: { increment: quantity } }
+          : { availableQuantity: { increment: quantity } }),
+      },
+    });
+    if (count !== 1) {
+      throw new Error(
+        `Invalid reserved inventory for flash sale ${flashSaleId}`,
+      );
+    }
+  }
 }

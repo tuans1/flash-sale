@@ -245,6 +245,254 @@ describe('Order flow and Phase 3 concurrency (e2e)', () => {
       .expect(404);
   });
 
+  it('confirms exactly once and only for the owner', async () => {
+    const sale = await createSale({ stock: 3 });
+    const order = await purchase(sale.id, 2).expect(201);
+    const path = `/orders/${order.body.id}/confirm`;
+    await api().post(path).expect(401);
+    await api().post(path).auth(otherToken, { type: 'bearer' }).expect(404);
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        api().post(path).auth(token, { type: 'bearer' }).expect(200),
+      ),
+    );
+    for (const response of responses) {
+      expect(response.body).toMatchObject({
+        status: 'CONFIRMED',
+        reservation: { status: 'CONFIRMED' },
+      });
+    }
+    await api()
+      .post(`/orders/${order.body.id}/cancel`)
+      .auth(token, { type: 'bearer' })
+      .expect(409);
+    expect(
+      await prisma.flashSaleInventory.findUnique({
+        where: { flashSaleId: sale.id },
+      }),
+    ).toMatchObject({
+      availableQuantity: 1,
+      reservedQuantity: 0,
+      soldQuantity: 2,
+    });
+  });
+
+  it('cancels idempotently and restores stock and the purchase limit', async () => {
+    const sale = await createSale({ stock: 1, maxQuantityPerUser: 1 });
+    const order = await purchase(sale.id).expect(201);
+    const path = `/orders/${order.body.id}/cancel`;
+    await api().post(path).auth(otherToken, { type: 'bearer' }).expect(404);
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        api().post(path).auth(token, { type: 'bearer' }).expect(200),
+      ),
+    );
+    const cancelled = await api()
+      .get(`/orders/${order.body.id}`)
+      .auth(token, { type: 'bearer' })
+      .expect(200);
+    expect(cancelled.body).toMatchObject({
+      status: 'CANCELLED',
+      reservation: { status: 'RELEASED' },
+    });
+    await api()
+      .post(`/orders/${order.body.id}/confirm`)
+      .auth(token, { type: 'bearer' })
+      .expect(409);
+    expect(
+      await prisma.flashSaleInventory.findUnique({
+        where: { flashSaleId: sale.id },
+      }),
+    ).toMatchObject({
+      availableQuantity: 1,
+      reservedQuantity: 0,
+      soldQuantity: 0,
+    });
+    await purchase(sale.id).expect(201);
+  });
+
+  it('rejects late confirmation and expires each reservation only once', async () => {
+    const sale = await createSale({ stock: 1, maxQuantityPerUser: 1 });
+    const order = await purchase(sale.id).expect(201);
+    await prisma.inventoryReservation.update({
+      where: { orderId: order.body.id },
+      data: {
+        createdAt: new Date(Date.now() - 120_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    await api()
+      .post(`/orders/${order.body.id}/confirm`)
+      .auth(token, { type: 'bearer' })
+      .expect(409);
+    expect(
+      await prisma.flashSaleInventory.findUnique({
+        where: { flashSaleId: sale.id },
+      }),
+    ).toMatchObject({
+      availableQuantity: 0,
+      reservedQuantity: 1,
+      soldQuantity: 0,
+    });
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const secondApp = moduleRef.createNestApplication();
+    await secondApp.init();
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, index) =>
+          (index % 2 === 0 ? app : secondApp)
+            .get(OrdersService)
+            .expire(order.body.id),
+        ),
+      );
+      expect(results.filter(Boolean)).toHaveLength(1);
+    } finally {
+      await secondApp.close();
+    }
+    const expired = await api()
+      .get(`/orders/${order.body.id}`)
+      .auth(token, { type: 'bearer' })
+      .expect(200);
+    expect(expired.body).toMatchObject({
+      status: 'EXPIRED',
+      reservation: { status: 'EXPIRED' },
+    });
+    expect(
+      await prisma.flashSaleInventory.findUnique({
+        where: { flashSaleId: sale.id },
+      }),
+    ).toMatchObject({
+      availableQuantity: 1,
+      reservedQuantity: 0,
+      soldQuantity: 0,
+    });
+    await purchase(sale.id).expect(201);
+  });
+
+  it('serializes competing confirmation and cancellation', async () => {
+    const sale = await createSale({ stock: 1 });
+    const order = await purchase(sale.id).expect(201);
+    const responses = await Promise.all(
+      ['confirm', 'cancel'].map((action) =>
+        api()
+          .post(`/orders/${order.body.id}/${action}`)
+          .auth(token, { type: 'bearer' }),
+      ),
+    );
+    expect(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+    ).toEqual([200, 409]);
+    const inventory = await prisma.flashSaleInventory.findUniqueOrThrow({
+      where: { flashSaleId: sale.id },
+    });
+    expect(inventory.reservedQuantity).toBe(0);
+    expect(inventory.availableQuantity + inventory.soldQuantity).toBe(1);
+  });
+
+  it('lets only cancellation or expiration release an overdue reservation', async () => {
+    const sale = await createSale({ stock: 1 });
+    const order = await purchase(sale.id).expect(201);
+    await prisma.inventoryReservation.update({
+      where: { orderId: order.body.id },
+      data: {
+        createdAt: new Date(Date.now() - 120_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const [cancel] = await Promise.all([
+      api()
+        .post(`/orders/${order.body.id}/cancel`)
+        .auth(token, { type: 'bearer' }),
+      app.get(OrdersService).expire(order.body.id),
+    ]);
+    expect([200, 409]).toContain(cancel.status);
+    const persisted = await prisma.order.findUniqueOrThrow({
+      where: { id: order.body.id },
+      include: { reservation: true },
+    });
+    expect([
+      ['CANCELLED', 'RELEASED'],
+      ['EXPIRED', 'EXPIRED'],
+    ]).toContainEqual([persisted.status, persisted.reservation?.status]);
+    expect(
+      await prisma.flashSaleInventory.findUnique({
+        where: { flashSaleId: sale.id },
+      }),
+    ).toMatchObject({
+      availableQuantity: 1,
+      reservedQuantity: 0,
+      soldQuantity: 0,
+    });
+  });
+
+  it('replays a purchase key with its current lifecycle state', async () => {
+    const sale = await createSale();
+    const key = randomUUID();
+    const order = await purchase(sale.id, 1, token, key).expect(201);
+    await api()
+      .post(`/orders/${order.body.id}/cancel`)
+      .auth(token, { type: 'bearer' })
+      .expect(200);
+    const replay = await purchase(sale.id, 1, token, key).expect(201);
+    expect(replay.body).toMatchObject({
+      id: order.body.id,
+      status: 'CANCELLED',
+      reservation: { status: 'RELEASED' },
+    });
+    expect(await prisma.order.count({ where: { flashSaleId: sale.id } })).toBe(
+      1,
+    );
+  });
+
+  it('rejects confirmation if the deadline passes while waiting on inventory', async () => {
+    const sale = await createSale({ stock: 1 });
+    const order = await purchase(sale.id).expect(201);
+    await prisma.inventoryReservation.update({
+      where: { orderId: order.body.id },
+      data: { expiresAt: new Date(Date.now() + 2_000) },
+    });
+    let unlock!: () => void;
+    let locked!: () => void;
+    const hasLock = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM flash_sale_inventories WHERE flash_sale_id = ${sale.id}::uuid FOR UPDATE`;
+        locked();
+        await release;
+      },
+      { timeout: 10_000 },
+    );
+    await hasLock;
+    try {
+      const confirming = api()
+        .post(`/orders/${order.body.id}/confirm`)
+        .auth(token, { type: 'bearer' })
+        .then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      unlock();
+      await holder;
+      expect((await confirming).status).toBe(409);
+      expect(
+        await prisma.flashSaleInventory.findUnique({
+          where: { flashSaleId: sale.id },
+        }),
+      ).toMatchObject({
+        availableQuantity: 0,
+        reservedQuantity: 1,
+        soldQuantity: 0,
+      });
+    } finally {
+      unlock();
+      await holder;
+    }
+  }, 15_000);
   it('lists campaigns and exposes their decimal sale prices and inventory', async () => {
     const sale = await createSale();
     const response = await api()

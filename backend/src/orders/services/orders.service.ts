@@ -79,9 +79,8 @@ export class OrdersService {
               'Order total exceeds supported amount',
             );
           }
-          // Fast rejection once sold out, without locks or writes. The read can
-          // only be stale towards "available": the conditional update below
-          // remains the authoritative stock check.
+          // A concurrent release can make this sold-out read stale; callers
+          // can retry. The conditional update remains the stock safety check.
           if ((sale.inventory?.availableQuantity ?? 0) < quantity) {
             throw new ConflictException('Insufficient flash sale inventory');
           }
@@ -168,5 +167,91 @@ export class OrdersService {
     });
     if (!order) throw new NotFoundException('Order not found');
     return toOrderResponse(order);
+  }
+
+  async transition(
+    userId: string,
+    id: string,
+    target: 'CONFIRMED' | 'CANCELLED',
+  ): Promise<OrderResponseDto> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM orders WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE
+      `;
+      if (locked.length === 0) throw new NotFoundException('Order not found');
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id },
+        select: orderResponseSelect,
+      });
+      if (order.status === target) return toOrderResponse(order);
+      if (order.status !== 'PENDING') {
+        throw new ConflictException(
+          'Order cannot transition to requested status',
+        );
+      }
+      if (!order.reservation || order.reservation.status !== 'ACTIVE') {
+        throw new Error(`Pending order ${id} has no active reservation`);
+      }
+
+      await this.reservations.transition(
+        tx,
+        id,
+        target === 'CONFIRMED' ? 'CONFIRMED' : 'RELEASED',
+      );
+      await this.inventory.settle(
+        tx,
+        order.flashSaleId,
+        order.reservation.quantity,
+        target === 'CONFIRMED' ? 'confirm' : 'release',
+      );
+      if (target === 'CONFIRMED') {
+        const [clock] = await tx.$queryRaw<{ now: Date }[]>`
+          SELECT clock_timestamp() AS now
+        `;
+        if (clock.now >= order.reservation.expiresAt) {
+          throw new ConflictException('Reservation has expired');
+        }
+      }
+      const updated = await tx.order.update({
+        where: { id },
+        data: { status: target },
+        select: orderResponseSelect,
+      });
+      return toOrderResponse(updated);
+    });
+    this.logger.log(`Order ${id} resolved to ${result.status}`);
+    return result;
+  }
+
+  async expire(id: string): Promise<boolean> {
+    const expired = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM orders WHERE id = ${id}::uuid FOR UPDATE
+      `;
+      if (locked.length === 0) return false;
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id },
+        select: orderResponseSelect,
+      });
+      if (order.status !== 'PENDING') return false;
+      if (!order.reservation || order.reservation.status !== 'ACTIVE') {
+        throw new Error(`Pending order ${id} has no active reservation`);
+      }
+      const [clock] = await tx.$queryRaw<{ now: Date }[]>`
+        SELECT clock_timestamp() AS now
+      `;
+      if (order.reservation.expiresAt > clock.now) return false;
+      await this.reservations.transition(tx, id, 'EXPIRED');
+      await this.inventory.settle(
+        tx,
+        order.flashSaleId,
+        order.reservation.quantity,
+        'release',
+      );
+      await tx.order.update({ where: { id }, data: { status: 'EXPIRED' } });
+      return true;
+    });
+    if (expired) this.logger.log(`Expired order ${id} and released inventory`);
+    return expired;
   }
 }

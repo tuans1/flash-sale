@@ -136,7 +136,7 @@ competing for 10 units, concurrent cumulative limits, payload conflicts, key
 validation and complete rollback/retry after reservation failure. These are
 correctness tests, not the Phase 4 k6/1,000-request performance validation.
 
-Current boundaries:
+Boundaries at the end of Phase 3:
 
 - Reservations record a 15-minute expiry, but no expiry/release worker runs yet
   (Phase 5). Elapsed ACTIVE reservations still hold stock and count toward limits.
@@ -308,6 +308,33 @@ To stop only Redis without affecting PostgreSQL:
 ```powershell
 docker compose -f .docker\docker-compose.yml stop redis
 ```
+
+## Phase 5 - Order lifecycle and expiration
+
+The authenticated owner can call `POST /orders/:id/confirm` (simulated payment)
+or `POST /orders/:id/cancel`. Both return the current order with HTTP 200.
+Repeating the same completed action is safe; a different terminal state returns
+409 and another user's order returns 404. Confirmation after the reservation
+deadline returns 409. Cancellation is allowed while an order remains PENDING,
+even if its deadline has passed but the worker has not processed it yet.
+Purchase idempotency replays the order's current state.
+
+Confirmation moves reserved stock to sold; cancellation returns it to available.
+Every five seconds, each running application instance scans up to 100 elapsed
+ACTIVE reservations in expiry order and transitions them to EXPIRED, returning
+their stock. An order row lock and one PostgreSQL transaction serialize
+confirmation, cancellation and expiration across instances. Repeated work is
+safe; a failed item is logged and retried after the scan wraps, and a failed
+scan is retried at the next interval. PostgreSQL time determines eligibility.
+The deadline is not a processing SLA: backlog, downtime and failures delay
+release, and elapsed reservations continue to count against purchase limits
+until processed. Existing overdue reservations are processed after startup.
+
+Set `RESERVATION_EXPIRY_ENABLED=false` to disable the worker on an instance;
+at least one running instance must keep it enabled. e2e tests disable automatic
+scanning. The scheduled scan is intentionally used instead of a separate queue;
+queue processing and dedicated retry/dead-letter management remain future work.
+No new migration is required.
 
 ## Compile and run the project
 

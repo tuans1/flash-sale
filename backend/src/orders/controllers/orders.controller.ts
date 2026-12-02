@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
   Param,
   Post,
   Query,
@@ -57,5 +58,23 @@ export class OrdersController {
     @Param('id', { schema: z.uuid() }) id: string,
   ) {
     return this.orders.findById(userId, id);
+  }
+
+  @Post('orders/:id/confirm')
+  @HttpCode(200)
+  confirm(
+    @CurrentUser('id') userId: string,
+    @Param('id', { schema: z.uuid() }) id: string,
+  ) {
+    return this.orders.transition(userId, id, 'CONFIRMED');
+  }
+
+  @Post('orders/:id/cancel')
+  @HttpCode(200)
+  cancel(
+    @CurrentUser('id') userId: string,
+    @Param('id', { schema: z.uuid() }) id: string,
+  ) {
+    return this.orders.transition(userId, id, 'CANCELLED');
   }
 }

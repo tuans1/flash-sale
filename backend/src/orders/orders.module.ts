@@ -5,6 +5,7 @@ import { InventoryModule } from '../inventory/inventory.module.js';
 import { ReservationsModule } from '../reservations/reservations.module.js';
 import { OrdersController } from './controllers/orders.controller.js';
 import { OrdersService } from './services/orders.service.js';
+import { ExpirationWorker } from './services/expiration.worker.js';
 
 @Module({
   imports: [
@@ -14,6 +15,6 @@ import { OrdersService } from './services/orders.service.js';
     ReservationsModule,
   ],
   controllers: [OrdersController],
-  providers: [OrdersService],
+  providers: [OrdersService, ExpirationWorker],
 })
 export class OrdersModule {}

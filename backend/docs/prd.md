@@ -381,10 +381,13 @@ idempotent retries, produced 100 orders, 900 business 409s and no errors. See
 
 ### Phase 5 - Advanced Processing
 
-- Reservation expiration
-- Background workers
-- Queue processing
-- Retry mechanism
+- Reservation expiration and scheduled background worker
+- Idempotent confirmation, cancellation and expiry transitions
+- Retry of failed work on a later scan
+
+The scheduled PostgreSQL scan replaces a separate queue for this iteration;
+queue processing and dedicated retry/dead-letter management remain future work.
+See the [Phase 5 API and operational boundaries](../README.md#phase-5---order-lifecycle-and-expiration).
 
 ### Phase 6 - Production Readiness
 

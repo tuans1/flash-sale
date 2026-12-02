@@ -88,5 +88,15 @@ export function validateEnv(
     throw new Error('REDIS_KEY_PREFIX must be a non-empty string');
   }
 
-  return { ...config, ...integers, REDIS_KEY_PREFIX: keyPrefix };
+  const expiryEnabled = config.RESERVATION_EXPIRY_ENABLED ?? 'true';
+  if (expiryEnabled !== 'true' && expiryEnabled !== 'false') {
+    throw new Error('RESERVATION_EXPIRY_ENABLED must be true or false');
+  }
+
+  return {
+    ...config,
+    ...integers,
+    REDIS_KEY_PREFIX: keyPrefix,
+    RESERVATION_EXPIRY_ENABLED: expiryEnabled === 'true',
+  };
 }

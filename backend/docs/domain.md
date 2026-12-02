@@ -24,12 +24,9 @@ Key learning areas:
 
 The domain is intentionally simplified to focus on flash sale processing and concurrency.
 
-The sections below describe the long-term domain. The current implementation is
-Phase 3 - Concurrency: Authentication and User, seeded products/carts/campaigns
-and inventory, plus transactional orders/items/reservations and optional
-purchase idempotency.
+The sections below describe the long-term domain. The current implementation
+includes transactional purchases and order lifecycle processing through Phase 5.
 See [the current schema](../prisma/schema.prisma) and section 13 for boundaries.
-Reservation lifecycle processing remains future work.
 
 Out of scope for the initial version:
 
@@ -611,8 +608,8 @@ Campaign and inventory scenarios are seeded, without administration CRUD.
 Purchasing creates a PENDING order, one item with immutable snapshots and an
 ACTIVE reservation in a single transaction. Order reads are owner-scoped.
 Campaign/product status, time boundaries, available stock and cumulative
-per-user limits are enforced. Confirmation/cancellation transitions are not yet
-exposed.
+per-user limits are enforced. Confirmation/cancellation transitions were deferred
+to Phase 5.
 
 ## Phase 3 - Concurrency (Completed)
 
@@ -623,7 +620,7 @@ exposed.
 - Real database concurrency tests for same-key retries, conflicting payloads,
   overselling prevention, cumulative limits and rollback/retry.
 
-## Phase 4 - Performance (Current)
+## Phase 4 - Performance (Completed)
 
 - No new entities or business rules. Redis stores only rate-limit counters and
   short-lived campaign read caches; stock, orders and reservations stay in
@@ -633,12 +630,14 @@ exposed.
   inventory row is updated last; invariants and API outcomes are unchanged.
 - Too many requests answer 429 before any business rule is evaluated.
 
-## Later Phases
+## Phase 5 - Advanced Processing (Current)
 
-- Phase 5: reservation expiration/release and background processing.
-  Phase 2 records a 15-minute expiry but does not automatically transition
-  reservations. Elapsed ACTIVE reservations continue holding inventory and
-  counting toward the purchase limit until a later lifecycle implementation.
+- Owner-scoped, retry-safe confirmation and cancellation; confirmation cannot
+  succeed after the reservation deadline.
+- A scheduled worker expires elapsed ACTIVE reservations in PostgreSQL
+  transactions, releases inventory and retries failures on subsequent scans.
+- Elapsed reservations hold inventory and count toward limits until processed.
+  A separate queue is deferred; see the [operational boundaries](../README.md#phase-5---order-lifecycle-and-expiration).
 
 ## Out of Scope
 

@@ -156,9 +156,8 @@ No administrative CRUD APIs are needed to prepare or reset test scenarios.
   reservation-to-order FK enforces matching user/campaign identity. The
   composite unique indexes on both sides are required by Prisma for that 1:1
   relation; `order_id` is also unique independently.
-- Phase 5 owns expiry processing: reservations record a 15-minute `expiresAt`, but
-  remain ACTIVE and counted until explicitly transitioned in a later phase.
-  No confirmation/cancellation endpoints, Redis or background workers exist yet.
+- At the end of Phase 2, reservations recorded a 15-minute `expiresAt` but
+  lifecycle processing was deferred to Phase 5.
 
 ## Phase 3 - Concurrency
 
@@ -214,6 +213,20 @@ No administrative CRUD APIs are needed to prepare or reset test scenarios.
 - `DATABASE_POOL_SIZE` sets the `PrismaPg` pool. k6 (`tools/k6/purchase.js`)
   validates 1,000 buyers against 100 units, including idempotent retries; the
   measured bottleneck is CPU in the single Node.js process (README).
+
+## Phase 5 - Order Lifecycle
+
+- Owner-scoped confirmation and cancellation, and scheduled expiration, lock
+  the order row first. Reservation status, inventory counters and order status
+  change in one PostgreSQL transaction. Repeating the same terminal action is
+  safe; incompatible transitions return 409.
+- Confirmation checks the database clock after acquiring the inventory row
+  lock. Expiration uses the database clock and rechecks after locking the order.
+  Cancellation may win after the deadline if expiry has not processed it yet.
+- Every enabled instance scans bounded batches of expired reservations. Failed
+  items are logged and retried after a scan wraps; scans retry after failure.
+  Order row locks make simultaneous workers safe. The scheduled scan does not
+  introduce a separate queue; it can lag during a backlog or outage.
 
 ## Current
 
