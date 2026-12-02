@@ -6,7 +6,7 @@ import {
   MAX_PASSWORD_BYTES,
   MIN_PASSWORD_LENGTH,
 } from "~/features/auth/schemas/auth.schema";
-import { getSessionUser } from "~/features/auth/session.server";
+import { getRedirectTo, getSessionUser } from "~/features/auth/session.server";
 
 import type { Route } from "./+types/register";
 
@@ -15,15 +15,19 @@ export const meta: Route.MetaFunction = () => [
 ];
 
 export async function loader({ request }: Route.LoaderArgs) {
-  if (await getSessionUser(request)) throw redirect(href("/"));
-  return null;
+  const redirectTo = getRedirectTo(request);
+  if (await getSessionUser(request)) throw redirect(redirectTo);
+  return { redirectTo };
 }
 
 export function action({ request }: Route.ActionArgs) {
-  return submitCredentials(request, "register", href("/"));
+  return submitCredentials(request, "register", getRedirectTo(request));
 }
 
-export default function Register({ actionData }: Route.ComponentProps) {
+export default function Register({
+  actionData,
+  loaderData,
+}: Route.ComponentProps) {
   return (
     <AuthForm
       title="Create account"
@@ -36,7 +40,10 @@ export default function Register({ actionData }: Route.ComponentProps) {
       footer={
         <>
           Already registered?{" "}
-          <Link to={href("/login")} className="text-blue-600 underline">
+          <Link
+            to={`${href("/login")}?${new URLSearchParams({ redirectTo: loaderData.redirectTo })}`}
+            className="text-blue-600 underline"
+          >
             Log in
           </Link>
         </>

@@ -12,6 +12,7 @@ export default defineConfig({
     // Fixed value so tests never depend on a developer's local .env.
     env: {
       VITE_API_URL: "http://api.test",
+      SESSION_SECRET: "storefront-tests-only-not-a-real-secret",
     },
   },
 });

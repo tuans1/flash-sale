@@ -25,6 +25,33 @@ function getSession(request: Request) {
   return sessionStorage.getSession(request.headers.get("Cookie"));
 }
 
+export function getRedirectTo(request: Request) {
+  const url = new URL(request.url);
+  const rawTarget = url.searchParams.get("redirectTo") || "/";
+  if (!URL.canParse(rawTarget, url.origin)) return "/";
+  const target = new URL(rawTarget, url.origin);
+  return target.origin === url.origin &&
+    !/^\/(?:login|register|logout)\/*$/i.test(target.pathname) &&
+    !target.pathname.startsWith("/api/")
+    ? `${target.pathname}${target.search}${target.hash}`
+    : "/";
+}
+
+export async function getSessionAuth(request: Request) {
+  const session = await getSession(request);
+  const accessToken = session.get("accessToken");
+  const user = session.get("user");
+  return accessToken && user ? { accessToken, user } : null;
+}
+
+export async function requireUserSession(request: Request, redirectTo: string) {
+  const auth = await getSessionAuth(request);
+  if (!auth) {
+    throw redirect(`/login?${new URLSearchParams({ redirectTo })}`);
+  }
+  return auth;
+}
+
 export async function getSessionUser(
   request: Request,
 ): Promise<AuthUser | null> {

@@ -56,11 +56,19 @@ app/
 ├── routes.ts                 # route configuration
 ├── routes/                   # route modules (pages): loader/action/meta + compose feature UI
 │   ├── home.tsx
+│   ├── flash-sale.tsx       # campaign details + purchase action
+│   ├── orders.tsx, order.tsx
+│   ├── storefront-resource.ts # authenticated same-origin polling
 │   ├── login.tsx, register.tsx
 │   └── logout.tsx            # POST-only action
 ├── layouts/MainLayout.tsx    # base layout route with the session-aware header
 ├── providers/QueryProvider.tsx
 ├── features/
+│   ├── storefront/          # campaigns, purchasing, order lifecycle
+│   │   ├── api/             # backend services, browser proxy, query keys/options
+│   │   ├── components/      # sale/order screens and feedback
+│   │   ├── schemas/         # quantity, IDs and action validation
+│   │   └── storefront.server.ts # SSR loading, authenticated proxy and actions
 │   └── auth/
 │       ├── api/auth.api.ts           # POST /auth/register, POST /auth/login
 │       ├── components/AuthForm.tsx   # shared login/register form
@@ -102,22 +110,63 @@ Implemented against `backend/src/auth` (Phase 1):
 
 - Forms post to route actions, which validate with the Zod schemas, call the backend from the frontend server, and map backend 400 messages (`"field: message"`) back onto fields. Email is trimmed and lowercased like the backend does.
 - On success the access token and user are stored in a signed, HTTP-only `__session` cookie (`SameSite=Lax`, `Secure` in production) whose `maxAge` equals the token's `expiresIn`. The token is never sent to browser JavaScript; the header only receives the user's email.
-- Signed-in users visiting `/login` or `/register` are redirected to `/`.
+- Login and registration return users to their original local page via `redirectTo` (external URLs are rejected). Without a destination they redirect to `/`.
 - Limitations from the backend: there is no refresh token, so the user must log in again after 15 minutes; there is no logout/revocation endpoint, so logging out only removes the cookie and the token stays valid until it expires; there is no `/auth/me`, so the header shows the user stored at login.
 
-### Known limitation: CORS
+### Campaigns and orders
 
-The backend does not enable CORS, so **requests made from the browser** (for example TanStack Query hooks) to `http://localhost:3000` are blocked. Requests made from route `loader`/`action` functions run on the frontend server and are not affected; authentication uses only those.
+All campaign and order APIs require a bearer token, including read requests.
+Unauthenticated page visits redirect to login; each loader and action checks its
+own session. A backend 401 clears the expired session. Polling receives JSON 401
+and offers a login link rather than following an HTML redirect.
 
-To allow browser requests, the backend must enable CORS for the frontend origin in `backend/src/main.ts`, for example:
+| Page               | Backend calls                                                            | Behavior                                                                                      |
+| ------------------ | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `/`                | `GET /flash-sales?page=...`                                              | Paginated campaigns, price, stock and effective availability; refreshes every 15 seconds      |
+| `/flash-sales/:id` | `GET /flash-sales/:id`, `POST /flash-sales/:id/purchase`                 | Stock refreshes every 5 seconds; quantity is bounded by visible stock and the per-user limit  |
+| `/orders`          | `GET /orders?page=...`                                                   | Own order history; refreshes every 10 seconds while a displayed order is pending              |
+| `/orders/:id`      | `GET /orders/:id`, `POST /orders/:id/confirm`, `POST /orders/:id/cancel` | Pending orders refresh every 5 seconds; confirm simulated payment or cancel and release stock |
 
-```ts
-app.enableCors({
-  origin: process.env.CORS_ORIGIN?.split(",") ?? ["http://localhost:5173"],
-});
-```
+- Route loaders populate a request-scoped TanStack Query cache and dehydrate it
+  for SSR. Browser queries use the authenticated, read-only `/api/storefront`
+  resource route, which calls the same backend service. The browser never
+  receives the bearer token and no backend CORS change is needed.
+- Query keys include the session user ID. Authenticated page and resource
+  responses use `Cache-Control: no-store`; backend campaign caching can still
+  briefly delay visible stock. Purchases always rely on backend eligibility,
+  cumulative limits and inventory checks.
+- A purchase intent gets a UUID `Idempotency-Key`. Failed action responses keep
+  the submitted key and quantity. After an uncertain timeout/network/server
+  failure, the form locks the quantity and allows a same-key retry even if the
+  campaign is now sold out or ended. Buttons are disabled throughout submission.
+  Reloading or leaving the campaign starts a new intent: check order history
+  before buying again if the previous result was uncertain.
+- The order countdown disables confirmation at `expiresAt`; it does **not**
+  invent an `EXPIRED` state or assume stock has been released. The UI continues
+  polling until the backend worker settles the order. The worker's default
+  interval is 5 seconds and failed settlements may take longer.
+- Prices are displayed as decimal amounts without inventing a currency: the
+  current backend contract does not include a currency code. Times use UTC
+  consistently on the server and browser.
+- There is no real payment, cart checkout or administration UI in this flow.
 
-Add `credentials: true` only if cookie-based authentication is introduced.
+### Manual browser demo
+
+Start PostgreSQL, Redis and the backend using the backend README, then run
+`npm run dev` here. On a seeded development database:
+
+1. Register or log in, open **Active sale**, and buy one unit.
+2. Verify `PENDING`, the reservation countdown and the order in **My orders**.
+3. Cancel the order, then open its campaign to see returned inventory (allow for
+   the brief backend read-cache delay).
+4. Buy again and choose **Confirm demo payment**; verify `CONFIRMED`.
+5. To check natural expiry, leave a fresh order pending for 15 minutes. Its UI
+   should show elapsed time first, then `EXPIRED` after the worker releases stock.
+6. Check **Empty inventory sale**, scheduled, ended, cancelled and inactive
+   product campaigns: purchases must be disabled. Cumulative limit and
+   concurrent inventory conflicts are displayed from the backend.
+
+No new backend migration or frontend dependency is required.
 
 ## Testing
 

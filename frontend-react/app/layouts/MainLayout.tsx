@@ -26,7 +26,13 @@ export default function MainLayout({ loaderData }: Route.ComponentProps) {
 
           {user ? (
             <div className="flex items-center gap-4 text-sm">
-              <span className="text-gray-600 dark:text-gray-400">
+              <Link
+                to={href("/orders")}
+                className="text-blue-600 hover:underline"
+              >
+                My orders
+              </Link>
+              <span className="hidden text-gray-600 sm:inline dark:text-gray-400">
                 {user.email}
               </span>
               <Form method="post" action={href("/logout")}>
@@ -56,6 +62,11 @@ export default function MainLayout({ loaderData }: Route.ComponentProps) {
       </header>
 
       <main className="container mx-auto flex-1 px-4 py-8">
+        {navigation.state === "loading" && (
+          <p role="status" className="mb-4 text-sm text-gray-500">
+            Loading...
+          </p>
+        )}
         <Outlet />
       </main>
     </div>
