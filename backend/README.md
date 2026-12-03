@@ -351,6 +351,8 @@ $ pnpm run start:prod
 
 ## Run tests
 
+[Hướng dẫn kiểm thử backend Phase 1–5 bằng tiếng Việt](docs/testing/testing-guide.md): chuẩn bị dữ liệu, kiểm tra API, đối chiếu PostgreSQL và chạy các bài kiểm thử đồng thời.
+
 ```bash
 # unit tests
 $ pnpm run test
