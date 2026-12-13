@@ -1,64 +1,91 @@
 # Email Processing & Delivery Backend
 
-A personal backend learning project focused on asynchronous email processing,
-background workers, retries, idempotency, and failure testing.
+Backend học tập dùng NestJS để gửi email, lưu trạng thái bền vững và tách
+provider qua interface nhỏ.
 
-## Current Status
+## Trạng thái hiện tại
 
-The backend is a configuration scaffold. Application source, database schema,
-tests, environment files, and package scripts have not yet been created.
+Phase 1 đã được triển khai:
 
-Planned behavior is documented in:
+- NestJS ESM application có thể build và start.
+- Environment được validate bằng Zod.
+- PostgreSQL/Prisma lưu email và trạng thái `PENDING`, `PROCESSING`, `SENT`,
+  `FAILED`.
+- `POST /emails` validate request, lưu record và gửi trực tiếp qua SMTP.
+- `GET /emails/:id` trả trạng thái hiện tại.
+- Mailpit/PostgreSQL được khai báo trong `compose.yaml`.
+- Unit test và Supertest API test đã được cấu hình.
 
-- [Project overview](docs/project-overview.md)
-- [Architecture](docs/architecture.md)
-- [Workflows](docs/workflows.md)
-- [Testing](docs/testing.md)
-- [Implementation roadmap](docs/implementation-roadmap.md)
-- [Change history](docs/change-history.md)
+Đây là synchronous baseline có chủ đích. Phase 2 sẽ chuyển SMTP delivery ra
+khỏi HTTP request path bằng BullMQ worker. Redis và BullMQ chưa được cấu hình.
 
-## Selected Stack
+## Công nghệ
 
-- TypeScript and Node.js
-- NestJS 12
-- PostgreSQL and Prisma
-- Redis and BullMQ
-- SMTP with local Mailpit
-- Zod
-- Vitest and Supertest
-- pnpm
+- TypeScript, Node.js và NestJS 12 ESM
+- PostgreSQL và Prisma 7
+- Zod, Vitest và Supertest
+- Nodemailer với Mailpit cục bộ
+- pnpm và Docker Compose
 
-Redis, BullMQ, and Mailpit are architectural choices for upcoming phases; they
-are not configured yet.
+## Cài đặt
 
-## Prerequisites
+```bash
+pnpm install
+cp .env.example .env
+pnpm prisma:generate
+```
 
-Use the Node.js version selected for the repository when implementation begins.
-Local database, Redis, and Mailpit containers will also be required after Phase
-1 introduces Docker configuration.
+## Local infrastructure
 
-Do not assume that an external email account or real provider credentials are
-required.
+```bash
+pnpm infra:up
+pnpm prisma:migrate:deploy
+```
 
-## Installation and Running
+Mailpit UI: <http://localhost:8025>
 
-No verified application install, run, or test workflow exists yet. The current
-`package.json` contains no scripts and there is no `src/` directory.
+## Chạy và kiểm tra
 
-Phase 1 of the [implementation roadmap](docs/implementation-roadmap.md) will add
-and document:
+```bash
+pnpm start:dev
+```
 
-1. Dependency installation.
-2. Environment configuration.
-3. Local infrastructure startup.
-4. Database migration.
-5. API startup.
-6. Build and test commands.
+Gửi email baseline qua Terminal:
 
-Commands will only be added here after they have been configured and run
-successfully.
+```bash
+$body = @{
+  recipient = "learner@example.test"
+  subject   = "Phase 1"
+  content   = "Hello Mailpit"
+} | ConvertTo-Json
 
-## Repository Scope
+$response = Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://localhost:3000/emails" `
+  -ContentType "application/json" `
+  -Body $body
 
-The `frontend-react/` project at the repository root belongs to the previous
-flash-sale backend. It is not a client for this planned email API.
+$response | ConvertTo-Json -Depth 10
+```
+
+Kiểm tra code:
+
+```bash
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm exec prisma validate
+```
+
+## Xác minh đã thực hiện
+
+Các command type-check, Vitest, lint, build, format check và Prisma schema
+validation đã pass. Migration PostgreSQL thật và nhận email trong Mailpit chưa
+được xác minh trong environment hiện tại vì Docker daemon không chạy.
+
+## Phạm vi
+
+Frontend `frontend-react/` không thuộc email backend này. Chi tiết kiến trúc và
+phase tiếp theo nằm trong [docs/implementation-roadmap.md](docs/implementation-roadmap.md).

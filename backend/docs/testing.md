@@ -2,9 +2,9 @@
 
 ## Trạng thái
 
-Vitest và Supertest đã được cài, nhưng hiện chưa có application test, test
-configuration, script, schema hoặc test infrastructure. Các kịch bản bên dưới
-đều đang được lên kế hoạch.
+Vitest và Supertest đã được cấu hình cho Phase 1. Hiện có 4 service unit test,
+5 API test và PostgreSQL/Mailpit local infrastructure được khai báo. Queue,
+worker và retry test vẫn thuộc phase sau.
 
 ## Cách tiếp cận
 
@@ -88,11 +88,18 @@ Mỗi kịch bản phải kiểm tra state có thể quan sát, không chỉ log
 
 ## Lệnh xác minh
 
-Hiện chưa có lệnh vì `package.json` có object `scripts` rỗng và chưa có test
-file.
+Các lệnh Phase 1 hiện có:
 
-Roadmap phải giới thiệu và ghi các lệnh khi tính năng tương ứng được tạo. Các
-nhóm lệnh dự kiến là:
+```bash
+pnpm typecheck
+pnpm test
+pnpm lint
+pnpm build
+pnpm format:check
+pnpm exec prisma validate
+```
+
+Roadmap sẽ tiếp tục ghi các lệnh khi phase tương ứng được tạo:
 
 - type/build check
 - chạy unit/integration test
@@ -109,9 +116,11 @@ Một implementation phase chỉ hoàn thành khi các kịch bản bình thư�
 kiến có lệnh lặp lại được, đồng thời tài liệu khớp với code và kết quả test thực
 tế.
 
-Mỗi phase phải ghi:
+Phase 1 đã ghi:
 
-- Các lệnh đã chạy.
-- Kết quả pass hay chưa.
-- Local infrastructure đã dùng.
-- Kịch bản vẫn thủ công hoặc chưa được xác minh.
+- `pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm build`,
+  `pnpm format:check` và `pnpm exec prisma validate` đều pass.
+- 9 test đã pass.
+- HTTP smoke test cho Zod UUID validation trả 400 đúng.
+- Docker daemon không chạy nên migration deploy và Mailpit end-to-end chưa được
+  xác minh trong environment hiện tại.

@@ -2,8 +2,9 @@
 
 ## Trạng thái
 
-Đây là kiến trúc dự kiến cho email backend. Repository hiện chỉ chứa cấu hình
-dự án, chưa có application module, schema hoặc runtime process.
+Đây là kiến trúc đích cho email backend. Phase 1 hiện dùng PostgreSQL, Prisma
+và SMTP trong HTTP request path như synchronous baseline. Queue và worker ở
+Phase 2 vẫn là kiến trúc dự kiến, chưa tồn tại.
 
 ## Quyết định công nghệ
 
@@ -66,7 +67,8 @@ Trách nhiệm:
 - Trả identifier và trạng thái hiện tại.
 - Cung cấp status lookup chỉ đọc cho testing và recovery.
 
-Không chịu trách nhiệm:
+Trong Phase 1, service còn gửi SMTP trực tiếp sau khi lưu để có baseline có thể
+kiểm thử. Từ Phase 2, API không chịu trách nhiệm:
 
 - Gọi SMTP provider.
 - Chạy retry.
@@ -84,7 +86,7 @@ Trách nhiệm:
 Định nghĩa table và enum thực tế thuộc Prisma schema và migrations, không được
 lặp lại trong tài liệu.
 
-### Queue Producer
+### Queue Producer — Phase 2
 
 Trách nhiệm:
 
@@ -92,7 +94,7 @@ Trách nhiệm:
 - Dùng stable job identifier suy ra từ email request.
 - Làm caller nhận thấy lỗi khi publish queue thất bại.
 
-### Worker
+### Worker — Phase 2
 
 Trách nhiệm:
 
@@ -102,7 +104,7 @@ Trách nhiệm:
 - Cập nhật durable state theo kết quả provider.
 - Để BullMQ retry các lỗi được phân loại là transient.
 
-Triển khai đầu tiên dùng một worker process với concurrency cấu hình được. Nhiều
+Triển khai Phase 2 sẽ dùng một worker process với concurrency cấu hình được. Nhiều
 worker instance là thí nghiệm ở giai đoạn sau.
 
 ### Email Provider

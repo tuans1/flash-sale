@@ -1,13 +1,13 @@
 # Implementation Roadmap
 
-Đây là bộ theo dõi phát triển chính. Trạng thái phản ánh repository hiện tại:
-email backend application vẫn chưa được bootstrap.
+Đây là bộ theo dõi phát triển chính. Phase 1 đã được triển khai; xác minh
+container cục bộ còn bị chặn do Docker daemon không chạy.
 
 ## Phase 1: Foundation và Synchronous Baseline
 
 ### Trạng thái
 
-**Đang lên kế hoạch (`Planned`)**
+**Đã triển khai, xác minh local container còn chờ (`Implemented — partial verification`)**
 
 ### Mục tiêu
 
@@ -46,18 +46,18 @@ theo loại bỏ nó khỏi HTTP request path.
 
 ### Implementation Tasks
 
-1. Tạo NestJS bootstrap và root module.
-2. Thêm script start, build, type-check, unit test, format/lint.
-3. Thêm environment configuration đã validate và `.env.example`.
-4. Thêm Docker configuration cho PostgreSQL và Mailpit.
-5. Định nghĩa Prisma email model và migration đầu tiên.
-6. Tạo email module, API DTO schema và status response.
-7. Tạo `EmailProvider` interface nhỏ và SMTP adapter.
-8. Tạo persistence và baseline delivery dưới dạng service có thể test.
-9. Thêm unit test cho validation và state transition.
-10. Thêm Supertest cho submission hợp lệ và không hợp lệ.
-11. Xác minh Mailpit nhận một email cục bộ.
-12. Ghi các lệnh setup và test thực thi được.
+1. [x] Tạo NestJS bootstrap và root module.
+2. [x] Thêm script start, build, type-check, unit test, format/lint.
+3. [x] Thêm environment configuration đã validate và `.env.example`.
+4. [x] Thêm Docker configuration cho PostgreSQL và Mailpit.
+5. [x] Định nghĩa Prisma email model và migration đầu tiên.
+6. [x] Tạo email module, API DTO schema và status response.
+7. [x] Tạo `EmailProvider` interface nhỏ và SMTP adapter.
+8. [x] Tạo persistence và baseline delivery dưới dạng service có thể test.
+9. [x] Thêm unit test cho validation và state transition.
+10. [x] Thêm Supertest cho submission hợp lệ và không hợp lệ.
+11. [ ] Xác minh Mailpit nhận một email cục bộ.
+12. [x] Ghi các lệnh setup và test thực thi được.
 
 ### Hành vi hệ thống dự kiến
 
@@ -76,9 +76,10 @@ gửi mail cục bộ tới Mailpit và báo lỗi rõ ràng.
 ### Completion Criteria
 
 - Build và focused test pass bằng các lệnh đã tài liệu hóa.
-- Prisma migration khởi tạo được PostgreSQL database trống.
+- Prisma migration đã tạo; áp dụng lên PostgreSQL trống còn chờ xác minh vì
+  Docker daemon không chạy trong environment hiện tại.
 - API lưu và đọc được email state.
-- Có một test email trong Mailpit.
+- Có một test email trong Mailpit — còn chờ xác minh local container.
 - README và project overview không tuyên bố hành vi bất đồng bộ đang có.
 
 ### Ngoài phạm vi

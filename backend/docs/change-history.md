@@ -28,7 +28,7 @@ Dùng cho thay đổi không tương thích ngược. Entry phải gồm:
 - Previous Behavior:
 - New Behavior:
 - Reason:
-- File/folder Impact:
+- File/folder Impact with brief description:
 - Migration / Follow-up Actions:
 - Verification: các lệnh hoặc kiểm thử đã chạy thực tế; ghi rõ nếu chưa xác minh
 ```
@@ -45,7 +45,7 @@ có ý nghĩa. Entry phải gồm:
 - Summary:
 - Changes:
 - Technical Decisions:
-- File/folder Impact:
+- File/folder Impact with brief description:
 - Follow-up Actions: nếu có
 - Verification: các lệnh hoặc kiểm thử đã chạy thực tế; ghi rõ nếu chưa xác minh
 ```
@@ -64,5 +64,28 @@ Dùng cho bug fix nhỏ hoặc refactor đơn giản, tối đa 1-3 bullet:
 
 ## Mục ghi
 
-Chưa có implementation change nào được ghi. Hệ thống backend hiện vẫn ở giai
-đoạn scaffold và planning.
+## [2026-12-12] SIGNIFICANT - Phase 1 Synchronous Email Baseline
+
+- Phase: Phase 1
+- Summary: Tạo NestJS ESM baseline có email API, Prisma persistence, state
+  transition và SMTP delivery qua provider boundary.
+- Changes:
+  - Thêm validated environment, scripts, Docker Compose cho PostgreSQL/Mailpit
+    và Prisma migration đầu tiên.
+  - Thêm `POST /emails`, `GET /emails/:id`, repository, state transition và
+    Nodemailer SMTP adapter.
+  - Thêm 4 unit test và 5 Supertest API test.
+- Technical Decisions:
+  - Phase 1 gửi SMTP trực tiếp để xác minh persistence/provider baseline.
+  - BullMQ, Redis, retry, idempotency và worker được giữ cho Phase 2+.
+- File/folder Impact: `src/`, `test/`, `prisma/`, `compose.yaml`,
+  `prisma.config.ts`, `.env.example`, `package.json`.
+- Follow-up Actions:
+  - Khởi động Docker daemon, chạy migration deploy và xác minh Mailpit nhận
+    email trước khi đánh dấu completion criteria Phase 1 là đầy đủ.
+- Verification:
+  - `pnpm typecheck`, `pnpm test` (9 pass), `pnpm lint`, `pnpm build`,
+    `pnpm format:check`, `pnpm exec prisma validate` pass.
+  - HTTP smoke test trả 400 cho UUID không hợp lệ.
+  - `pnpm prisma:migrate:deploy` chưa chạy thành công trong environment hiện tại
+    vì database/Docker daemon không khả dụng.

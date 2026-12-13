@@ -2,7 +2,7 @@
 /dist
 /node_modules
 /build
-/src/database/generated/prisma
+/src/generated/prisma
 
 # TypeScript build cache
 *.tsbuildinfo

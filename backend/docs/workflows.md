@@ -1,29 +1,29 @@
 # Workflow
 
-Mọi workflow trong tài liệu này đều ở trạng thái **đang lên kế hoạch** cho đến
-khi implementation roadmap đánh dấu đã hoàn thành. Đây là hành vi dự kiến, không
-phải tính năng đang tồn tại.
+Workflow 1 hiện là synchronous baseline Phase 1: API lưu record rồi gọi SMTP
+trong cùng request. Idempotency, queue và worker mô tả bên dưới vẫn thuộc các
+phase sau và chưa được triển khai.
 
-## 1. Gửi Email Request
+## 1. Gửi Email Request — Phase 1
 
 ### Trigger
 
-Client gửi email request đã validate tới REST API, có thể kèm idempotency key.
+Client gửi email request đã validate tới REST API.
 
 ### Component liên quan
 
 - Email controller và service
 - PostgreSQL/Prisma
-- BullMQ producer
+- SMTP provider
 
 ### Các bước
 
 1. Validate request payload.
-2. Tìm idempotency key nếu key được gửi kèm.
-3. Nếu request tương ứng đã hoàn tất, trả kết quả hiện có.
-4. Lưu email record mới ở pending state.
-5. Publish queue job tham chiếu tới email record.
-6. Trả identifier và acknowledgement.
+2. Lưu email record mới ở `PENDING`.
+3. Chuyển record sang `PROCESSING`.
+4. Gửi email qua SMTP.
+5. Lưu `SENT` và provider message ID, hoặc `FAILED` và lỗi gần nhất.
+6. Trả record đã ghi nhận.
 
 ### State change
 
@@ -33,9 +33,8 @@ Client gửi email request đã validate tới REST API, có thể kèm idempote
 
 - Validation failure trả client error và không tạo record.
 - Database failure trả lỗi và không publish job.
-- Queue publication failure phải quan sát được. Triển khai đầu tiên phải xác
-  định và kiểm thử recovery rule thay vì âm thầm báo thành công.
-- Request lặp cùng idempotency key trả lại request ban đầu khi an toàn.
+- SMTP failure được lưu ở `FAILED` và API trả lỗi 502.
+- Database failure được báo ra; không được ghi đè thành lỗi provider.
 
 ### Cân nhắc concurrency
 

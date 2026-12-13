@@ -14,12 +14,16 @@ hoàn thiện nhiều tính năng nghiệp vụ.
 
 ## Trạng thái hiện tại
 
-**Giai đoạn lập kế hoạch và khung cấu hình backend.**
+**Phase 1 synchronous baseline đã triển khai.**
 
-Repository hiện có cấu hình NestJS/TypeScript và các dependency hỗ trợ, nhưng
-chưa có `src/`, Prisma schema, migrations, ứng dụng có thể chạy, test hay
-scripts thiết lập backend. Các workflow và tính năng bên dưới đều đang được
-lên kế hoạch, trừ khi được đánh dấu khác.
+Repository hiện có NestJS ESM application, Prisma schema/migration đầu tiên,
+email API, SMTP adapter, test, scripts và Docker Compose cho PostgreSQL/Mailpit.
+API Phase 1 gửi email trực tiếp trong request path; Phase 2 mới chuyển việc này
+sang worker bất đồng bộ. Redis và BullMQ chưa được triển khai.
+
+Type-check, Vitest, lint, build, format check và Prisma schema validation đã
+pass. Migration PostgreSQL thật và Mailpit delivery chưa được xác minh trong
+environment phát triển hiện tại vì Docker daemon không chạy.
 
 Repository cũng có một React frontend flash-sale riêng, đang trỏ tới backend
 đã bị loại bỏ trước khi chuyển hướng sang hệ thống email. Frontend đó không
@@ -108,17 +112,17 @@ Dự án ban đầu không bao gồm:
 | Nhóm | Công nghệ | Trạng thái |
 | --- | --- | --- |
 | Ngôn ngữ | TypeScript 6, strict mode | Đã cấu hình |
-| Backend | NestJS 12, ESM | Đã cấu hình, chưa bootstrap |
+| Backend | NestJS 12, ESM | Phase 1 đã bootstrap |
 | API validation | Zod | Đã cài |
-| Persistence | PostgreSQL | Đề xuất |
-| ORM | Prisma 7 | Đã cài, chưa cấu hình |
+| Persistence | PostgreSQL | Schema/migration Phase 1 |
+| ORM | Prisma 7 | Đã cấu hình |
 | Queue | BullMQ trên Redis | Đề xuất dependency và cấu hình |
 | Scheduling | BullMQ delayed jobs | Phase sau |
-| Gửi email | SMTP adapter | Đang lên kế hoạch |
-| Kiểm tra email cục bộ | Mailpit | Đang lên kế hoạch |
-| Unit test | Vitest | Đã cài |
-| API/integration test | Supertest | Đã cài |
-| Local infrastructure | Docker Compose | Đang lên kế hoạch |
+| Gửi email | SMTP adapter | Phase 1 đã triển khai |
+| Kiểm tra email cục bộ | Mailpit | Đã cấu hình, chưa xác minh trong environment hiện tại |
+| Unit test | Vitest | Đã cấu hình và pass |
+| API/integration test | Supertest | API test đã cấu hình và pass |
+| Local infrastructure | Docker Compose | PostgreSQL/Mailpit đã cấu hình |
 
 Các dependency hiện có sẽ được rà soát lại khi mỗi phase bắt đầu. Các thư viện
 còn sót từ backend flash-sale trước đây sẽ không tự động được giữ nếu dự án
