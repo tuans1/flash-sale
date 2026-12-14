@@ -15,14 +15,23 @@ enum EmailStatus {
   FAILED
 }
 
+enum EmailErrorCategory {
+  TRANSIENT
+  PERMANENT
+}
+
 model Email {
   id                String      @id @default(uuid()) @db.Uuid
   recipient         String
   subject           String
   content           String
+  idempotencyKey    String?     @unique
   status            EmailStatus @default(PENDING)
+  attemptCount      Int         @default(0)
   providerMessageId String?
   lastError         String?
+  lastErrorCategory EmailErrorCategory?
+  lastErrorAt       DateTime?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
   processingAt      DateTime?

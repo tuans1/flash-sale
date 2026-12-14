@@ -14,15 +14,16 @@ hoàn thiện nhiều tính năng nghiệp vụ.
 
 ## Trạng thái hiện tại
 
-**Phase 2 asynchronous queue processing đã triển khai ở mức code; xác minh
-container local còn chờ.**
+**Phase 3 retries và duplicate safety đã triển khai ở mức code; xác minh
+container local của các phase còn chờ.**
 
 Repository hiện có NestJS ESM application, Prisma schema/migration đầu tiên,
 email API, BullMQ producer, worker process, SMTP adapter, test, scripts và
-Docker Compose cho PostgreSQL/Redis/Mailpit. API lưu email ở `PENDING`, enqueue
-job rồi trả acknowledgement; worker đọc durable state và gửi SMTP độc lập.
+Docker Compose cho PostgreSQL/Redis/Mailpit. API lưu email ở `PENDING`, thực thi
+request idempotency rồi enqueue job; worker đọc durable state, phân loại lỗi
+provider và gửi SMTP độc lập với bounded retry.
 
-Type-check, 15 test, lint, build, format check và Prisma schema validation được
+Type-check, 32 test, lint, build, format check và Prisma schema validation được
 dùng để xác minh code. Migration PostgreSQL thật, Redis queue thực tế và Mailpit
 delivery chưa được xác minh trong environment phát triển hiện tại vì Docker
 daemon không chạy.

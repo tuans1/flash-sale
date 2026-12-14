@@ -1,7 +1,7 @@
 # Implementation Roadmap
 
-Đây là bộ theo dõi phát triển chính. Phase 1 và implementation Phase 2 đã được
-triển khai; xác minh container cục bộ còn bị chặn do Docker daemon không chạy.
+Đây là bộ theo dõi phát triển chính. Phase 1-3 đã được triển khai; xác minh
+container cục bộ còn bị chặn do Docker daemon không chạy.
 
 ## Phase 1: Foundation và Synchronous Baseline
 
@@ -179,7 +179,7 @@ Phase 1.
 
 ### Trạng thái
 
-**Đang lên kế hoạch (`Planned`)**
+**Đã triển khai, xác minh container local còn chờ (`Implemented — partial verification`)**
 
 ### Mục tiêu
 
@@ -213,15 +213,15 @@ thời phục hồi lỗi provider đã phân loại bằng bounded retry.
 
 ### Implementation Tasks
 
-1. Định nghĩa transient và permanent provider failure category.
-2. Cấu hình retry attempt và exponential backoff.
-3. Thêm durable attempt và last-error metadata.
-4. Ngăn stale work ghi đè terminal state.
-5. Thêm idempotency key và uniqueness constraint.
-6. Cài behavior cho repeated request, gồm payload conflict.
-7. Test xử lý lặp completed job.
-8. Thêm retry-exhaustion behavior có thể kiểm tra.
-9. Ghi cách điều tra và replay failed email thủ công.
+1. [x] Định nghĩa transient và permanent provider failure category.
+2. [x] Cấu hình retry attempt và exponential backoff.
+3. [x] Thêm durable attempt và last-error metadata.
+4. [x] Ngăn stale work ghi đè terminal state.
+5. [x] Thêm idempotency key và uniqueness constraint.
+6. [x] Cài behavior cho repeated request, gồm payload conflict.
+7. [x] Test xử lý lặp completed job.
+8. [x] Thêm retry-exhaustion behavior có thể kiểm tra.
+9. [x] Ghi cách điều tra và replay failed email thủ công.
 
 ### Hành vi hệ thống dự kiến
 

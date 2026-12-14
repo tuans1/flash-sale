@@ -1,8 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { UnrecoverableError } from 'bullmq';
 import {
   EMAIL_PROVIDER,
   EmailRepository,
+  ProviderDeliveryError,
   type EmailJobData,
+  type EmailJobExecution,
   type EmailProvider,
 } from './email.types.js';
 
@@ -15,7 +18,10 @@ export class EmailJobProcessor {
     @Inject(EMAIL_PROVIDER) private readonly provider: EmailProvider,
   ) {}
 
-  async process(job: EmailJobData): Promise<void> {
+  async process(
+    job: EmailJobData,
+    execution: EmailJobExecution = { attemptNumber: 1, maxAttempts: 1 },
+  ): Promise<void> {
     const email = await this.repository.findById(job.emailId);
 
     if (!email) {
@@ -33,7 +39,16 @@ export class EmailJobProcessor {
     }
 
     if (email.status === 'PENDING') {
-      await this.repository.markProcessing(email.id);
+      const processing = await this.repository.markProcessing(email.id);
+
+      if (!processing) {
+        this.logger.log({
+          message: 'Email job skipped because another worker advanced state',
+          emailId: email.id,
+          correlationId: job.correlationId,
+        });
+        return;
+      }
     }
 
     this.logger.log({
@@ -48,20 +63,48 @@ export class EmailJobProcessor {
       const result = await this.provider.send(email);
       providerMessageId = result.messageId;
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Unknown SMTP delivery error';
+      const providerError =
+        error instanceof ProviderDeliveryError
+          ? error
+          : new ProviderDeliveryError(
+              'PERMANENT',
+              error instanceof Error
+                ? error.message
+                : 'Unknown SMTP delivery error',
+              { cause: error },
+            );
 
       try {
-        await this.repository.markFailed(email.id, message);
+        const exhausted = execution.attemptNumber >= execution.maxAttempts;
+
+        if (providerError.category === 'TRANSIENT' && !exhausted) {
+          await this.repository.markRetryPending(
+            email.id,
+            providerError.category,
+            providerError.message,
+          );
+        } else {
+          await this.repository.markFailed(
+            email.id,
+            providerError.category,
+            providerError.message,
+          );
+        }
       } catch (stateError: unknown) {
         throw new Error(
-          `SMTP delivery failed and email ${email.id} could not be marked FAILED`,
+          `SMTP delivery failed and email ${email.id} state could not be recorded`,
           { cause: stateError },
         );
       }
 
+      if (providerError.category === 'PERMANENT') {
+        throw new UnrecoverableError(
+          `Email ${email.id} failed permanently: ${providerError.message}`,
+        );
+      }
+
       throw new Error(`Email ${email.id} could not be delivered`, {
-        cause: error,
+        cause: providerError,
       });
     }
 

@@ -22,6 +22,7 @@ describe('Email API', () => {
     records = [];
     producer = {
       enqueue: vi.fn(async () => undefined),
+      replay: vi.fn(async () => undefined),
     };
 
     const repository: EmailRepository = {
@@ -30,8 +31,11 @@ describe('Email API', () => {
           id: emailId,
           ...input,
           status: 'PENDING',
+          attemptCount: 0,
           providerMessageId: null,
           lastError: null,
+          lastErrorCategory: null,
+          lastErrorAt: null,
           createdAt: now,
           updatedAt: now,
           processingAt: null,
@@ -44,6 +48,10 @@ describe('Email API', () => {
       findById: vi.fn(
         async (id) => records.find((email) => email.id === id) ?? null,
       ),
+      findByIdempotencyKey: vi.fn(
+        async (key) =>
+          records.find((email) => email.idempotencyKey === key) ?? null,
+      ),
       markProcessing: vi.fn(async (id) =>
         update(id, { status: 'PROCESSING', processingAt: now }),
       ),
@@ -54,8 +62,29 @@ describe('Email API', () => {
           sentAt: now,
         }),
       ),
-      markFailed: vi.fn(async (id, lastError) =>
-        update(id, { status: 'FAILED', lastError, failedAt: now }),
+      markRetryPending: vi.fn(async (id, lastErrorCategory, lastError) =>
+        update(id, {
+          status: 'PENDING',
+          lastError,
+          lastErrorCategory,
+          lastErrorAt: now,
+        }),
+      ),
+      markFailed: vi.fn(async (id, lastErrorCategory, lastError) =>
+        update(id, {
+          status: 'FAILED',
+          lastError,
+          lastErrorCategory,
+          lastErrorAt: now,
+          failedAt: now,
+        }),
+      ),
+      resetFailed: vi.fn(async (id) =>
+        update(id, {
+          status: 'PENDING',
+          failedAt: null,
+          processingAt: null,
+        }),
       ),
     };
 
@@ -161,5 +190,47 @@ describe('Email API', () => {
 
   it('rejects an invalid status identifier', async () => {
     await request(app.getHttpServer()).get('/emails/not-a-uuid').expect(400);
+  });
+
+  it('returns the same durable record for a repeated request', async () => {
+    const body = {
+      recipient: 'learner@example.test',
+      subject: 'Phase 3',
+      content: 'Send once',
+      idempotencyKey: 'phase-3-request',
+    };
+
+    const first = await request(app.getHttpServer())
+      .post('/emails')
+      .send(body)
+      .expect(201);
+    const second = await request(app.getHttpServer())
+      .post('/emails')
+      .send(body)
+      .expect(201);
+
+    expect(second.body.id).toBe(first.body.id);
+    expect(records).toHaveLength(1);
+  });
+
+  it('rejects a payload conflict for an existing idempotency key', async () => {
+    await request(app.getHttpServer()).post('/emails').send({
+      recipient: 'learner@example.test',
+      subject: 'Phase 3',
+      content: 'Original',
+      idempotencyKey: 'phase-3-request',
+    });
+
+    await request(app.getHttpServer())
+      .post('/emails')
+      .send({
+        recipient: 'learner@example.test',
+        subject: 'Phase 3',
+        content: 'Changed',
+        idempotencyKey: 'phase-3-request',
+      })
+      .expect(409);
+
+    expect(records).toHaveLength(1);
   });
 });

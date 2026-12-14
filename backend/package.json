@@ -15,6 +15,7 @@
     "start:dev": "nest start --watch --entryFile main",
     "start:worker": "node dist/worker-main.js",
     "start:worker:dev": "nest start --watch --entryFile worker-main",
+    "email:retry": "node dist/email-retry.js",
     "start:debug": "nest start --debug --watch",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

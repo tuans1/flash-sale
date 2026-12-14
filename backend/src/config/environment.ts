@@ -13,6 +13,13 @@ const environmentSchema = z
     REDIS_USERNAME: z.string().optional(),
     REDIS_PASSWORD: z.string().optional(),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(1),
+    EMAIL_JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(3),
+    EMAIL_JOB_BACKOFF_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(3_600_000)
+      .default(1_000),
     SMTP_HOST: z.string().min(1),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535),
     SMTP_SECURE: z

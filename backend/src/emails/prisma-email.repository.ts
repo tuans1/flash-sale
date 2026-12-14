@@ -4,6 +4,7 @@ import type { Email as PrismaEmail } from '../generated/prisma/client.js';
 import {
   EmailRepository,
   type CreateEmailInput,
+  type EmailErrorCategory,
   type EmailRecord,
 } from './email.types.js';
 
@@ -22,22 +23,24 @@ export class PrismaEmailRepository extends EmailRepository {
     return email ? this.map(email) : null;
   }
 
-  async markProcessing(id: string): Promise<EmailRecord> {
-    await this.requireTransition(
-      this.prisma.email.updateMany({
-        where: { id, status: 'PENDING' },
-        data: {
-          status: 'PROCESSING',
-          processingAt: new Date(),
-          lastError: null,
-        },
-      }),
-      id,
-      'PENDING',
-      'PROCESSING',
-    );
+  async findByIdempotencyKey(key: string): Promise<EmailRecord | null> {
+    const email = await this.prisma.email.findUnique({
+      where: { idempotencyKey: key },
+    });
+    return email ? this.map(email) : null;
+  }
 
-    return this.requireExisting(id);
+  async markProcessing(id: string): Promise<EmailRecord | null> {
+    const result = await this.prisma.email.updateMany({
+      where: { id, status: 'PENDING' },
+      data: {
+        status: 'PROCESSING',
+        attemptCount: { increment: 1 },
+        processingAt: new Date(),
+      },
+    });
+
+    return result.count === 1 ? this.requireExisting(id) : null;
   }
 
   async markSent(
@@ -52,6 +55,8 @@ export class PrismaEmailRepository extends EmailRepository {
           providerMessageId,
           sentAt: new Date(),
           lastError: null,
+          lastErrorCategory: null,
+          lastErrorAt: null,
         },
       }),
       id,
@@ -62,13 +67,42 @@ export class PrismaEmailRepository extends EmailRepository {
     return this.requireExisting(id);
   }
 
-  async markFailed(id: string, message: string): Promise<EmailRecord> {
+  async markRetryPending(
+    id: string,
+    category: EmailErrorCategory,
+    message: string,
+  ): Promise<EmailRecord> {
+    await this.requireTransition(
+      this.prisma.email.updateMany({
+        where: { id, status: 'PROCESSING' },
+        data: {
+          status: 'PENDING',
+          lastError: message,
+          lastErrorCategory: category,
+          lastErrorAt: new Date(),
+        },
+      }),
+      id,
+      'PROCESSING',
+      'PENDING',
+    );
+
+    return this.requireExisting(id);
+  }
+
+  async markFailed(
+    id: string,
+    category: EmailErrorCategory,
+    message: string,
+  ): Promise<EmailRecord> {
     await this.requireTransition(
       this.prisma.email.updateMany({
         where: { id, status: 'PROCESSING' },
         data: {
           status: 'FAILED',
           lastError: message,
+          lastErrorCategory: category,
+          lastErrorAt: new Date(),
           failedAt: new Date(),
         },
       }),
@@ -78,6 +112,19 @@ export class PrismaEmailRepository extends EmailRepository {
     );
 
     return this.requireExisting(id);
+  }
+
+  async resetFailed(id: string): Promise<EmailRecord | null> {
+    const result = await this.prisma.email.updateMany({
+      where: { id, status: 'FAILED' },
+      data: {
+        status: 'PENDING',
+        failedAt: null,
+        processingAt: null,
+      },
+    });
+
+    return result.count === 1 ? this.requireExisting(id) : null;
   }
 
   private async requireExisting(id: string): Promise<EmailRecord> {
@@ -107,6 +154,9 @@ export class PrismaEmailRepository extends EmailRepository {
     return {
       ...email,
       status: email.status as EmailRecord['status'],
+      idempotencyKey: email.idempotencyKey ?? undefined,
+      lastErrorCategory:
+        email.lastErrorCategory as EmailRecord['lastErrorCategory'],
     };
   }
 }

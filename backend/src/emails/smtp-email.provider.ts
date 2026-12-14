@@ -7,6 +7,40 @@ import type {
   ProviderEmail,
   ProviderResult,
 } from './email.types.js';
+import { ProviderDeliveryError } from './email.types.js';
+
+export function classifySmtpDeliveryError(
+  error: unknown,
+): ProviderDeliveryError {
+  if (error instanceof ProviderDeliveryError) {
+    return error;
+  }
+
+  const details =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown; responseCode?: unknown })
+      : {};
+  const code = typeof details.code === 'string' ? details.code : '';
+  const responseCode =
+    typeof details.responseCode === 'number' ? details.responseCode : null;
+  const transientCodes = new Set([
+    'ETIMEDOUT',
+    'ECONNECTION',
+    'ECONNRESET',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'EAI_AGAIN',
+  ]);
+  const category =
+    transientCodes.has(code) ||
+    (responseCode !== null && responseCode >= 400 && responseCode < 500)
+      ? 'TRANSIENT'
+      : 'PERMANENT';
+  const message =
+    error instanceof Error ? error.message : 'Unknown SMTP delivery error';
+
+  return new ProviderDeliveryError(category, message, { cause: error });
+}
 
 @Injectable()
 export class SmtpEmailProvider implements EmailProvider {
@@ -27,13 +61,17 @@ export class SmtpEmailProvider implements EmailProvider {
   }
 
   async send(email: ProviderEmail): Promise<ProviderResult> {
-    const result = await this.transport.sendMail({
-      from: this.from,
-      to: email.recipient,
-      subject: email.subject,
-      text: email.content,
-    });
+    try {
+      const result = await this.transport.sendMail({
+        from: this.from,
+        to: email.recipient,
+        subject: email.subject,
+        text: email.content,
+      });
 
-    return { messageId: result.messageId ?? null };
+      return { messageId: result.messageId ?? null };
+    } catch (error: unknown) {
+      throw classifySmtpDeliveryError(error);
+    }
   }
 }

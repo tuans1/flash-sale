@@ -6,6 +6,7 @@ import type {
   EmailRecord,
   EmailRepository,
 } from './email.types.js';
+import { ProviderDeliveryError } from './email.types.js';
 
 const input: CreateEmailInput = {
   recipient: 'learner@example.test',
@@ -20,8 +21,11 @@ function record(status: EmailRecord['status']): EmailRecord {
     id: emailId,
     ...input,
     status,
+    attemptCount: status === 'PENDING' ? 0 : 1,
     providerMessageId: null,
     lastError: null,
+    lastErrorCategory: null,
+    lastErrorAt: null,
     createdAt: new Date('2026-12-12T00:00:00.000Z'),
     updatedAt: new Date('2026-12-12T00:00:00.000Z'),
     processingAt: null,
@@ -34,15 +38,23 @@ function repository(email: EmailRecord | null): EmailRepository {
   return {
     createPending: vi.fn(),
     findById: vi.fn(async () => email),
+    findByIdempotencyKey: vi.fn(async () => null),
     markProcessing: vi.fn(async () => record('PROCESSING')),
     markSent: vi.fn(async (_id, messageId) => ({
       ...record('SENT'),
       providerMessageId: messageId,
     })),
-    markFailed: vi.fn(async (_id, message) => ({
+    markRetryPending: vi.fn(async (_id, category, message) => ({
+      ...record('PENDING'),
+      lastError: message,
+      lastErrorCategory: category,
+    })),
+    markFailed: vi.fn(async (_id, category, message) => ({
       ...record('FAILED'),
       lastError: message,
+      lastErrorCategory: category,
     })),
+    resetFailed: vi.fn(async () => null),
   };
 }
 
@@ -93,21 +105,75 @@ describe('EmailJobProcessor', () => {
     },
   );
 
-  it('persists provider failure before failing the job', async () => {
+  it('schedules another attempt for a transient provider failure', async () => {
     const store = repository(record('PENDING'));
     const provider: EmailProvider = {
       send: vi.fn(async () => {
-        throw new Error('SMTP unavailable');
+        throw new ProviderDeliveryError(
+          'TRANSIENT',
+          'SMTP temporarily unavailable',
+        );
       }),
     };
 
     await expect(
-      new EmailJobProcessor(store, provider).process({
-        emailId,
-        correlationId: 'request-id',
-      }),
+      new EmailJobProcessor(store, provider).process(
+        {
+          emailId,
+          correlationId: 'request-id',
+        },
+        { attemptNumber: 1, maxAttempts: 3 },
+      ),
     ).rejects.toThrow(`Email ${emailId} could not be delivered`);
-    expect(store.markFailed).toHaveBeenCalledWith(emailId, 'SMTP unavailable');
+    expect(store.markRetryPending).toHaveBeenCalledWith(
+      emailId,
+      'TRANSIENT',
+      'SMTP temporarily unavailable',
+    );
+    expect(store.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('marks a transient failure terminal after retry exhaustion', async () => {
+    const store = repository(record('PENDING'));
+    const provider: EmailProvider = {
+      send: vi.fn(async () => {
+        throw new ProviderDeliveryError('TRANSIENT', 'SMTP still unavailable');
+      }),
+    };
+
+    await expect(
+      new EmailJobProcessor(store, provider).process(
+        { emailId, correlationId: 'request-id' },
+        { attemptNumber: 3, maxAttempts: 3 },
+      ),
+    ).rejects.toThrow(`Email ${emailId} could not be delivered`);
+    expect(store.markFailed).toHaveBeenCalledWith(
+      emailId,
+      'TRANSIENT',
+      'SMTP still unavailable',
+    );
+  });
+
+  it('does not spend retry budget on a permanent provider failure', async () => {
+    const store = repository(record('PENDING'));
+    const provider: EmailProvider = {
+      send: vi.fn(async () => {
+        throw new ProviderDeliveryError('PERMANENT', 'SMTP recipient rejected');
+      }),
+    };
+
+    await expect(
+      new EmailJobProcessor(store, provider).process(
+        { emailId, correlationId: 'request-id' },
+        { attemptNumber: 1, maxAttempts: 3 },
+      ),
+    ).rejects.toThrow('failed permanently');
+    expect(store.markFailed).toHaveBeenCalledWith(
+      emailId,
+      'PERMANENT',
+      'SMTP recipient rejected',
+    );
+    expect(store.markRetryPending).not.toHaveBeenCalled();
   });
 
   it('does not report a persistence failure as an SMTP failure', async () => {
@@ -126,5 +192,18 @@ describe('EmailJobProcessor', () => {
       }),
     ).rejects.toThrow('Database unavailable');
     expect(store.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('skips duplicate work when conditional processing transition loses', async () => {
+    const store = repository(record('PENDING'));
+    vi.mocked(store.markProcessing).mockResolvedValueOnce(null);
+    const provider = { send: vi.fn<EmailProvider['send']>() };
+
+    await new EmailJobProcessor(store, provider).process({
+      emailId,
+      correlationId: 'request-id',
+    });
+
+    expect(provider.send).not.toHaveBeenCalled();
   });
 });

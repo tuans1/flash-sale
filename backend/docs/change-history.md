@@ -117,3 +117,31 @@ Dùng cho bug fix nhỏ hoặc refactor đơn giản, tối đa 1-3 bullet:
   - `pnpm typecheck`, `pnpm test` (15 pass) và `pnpm build` pass.
   - Redis/PostgreSQL/Mailpit end-to-end chưa chạy do Docker daemon không khả
     dụng trong environment hiện tại.
+
+## [2026-12-14] SIGNIFICANT - Phase 3 Retries và Duplicate Safety
+
+- Phase: Phase 3
+- Summary: Thêm bounded retry, provider error classification, request
+  idempotency và manual failed-job replay.
+- Changes:
+  - Cấu hình BullMQ attempts/exponential backoff; lưu attempt count, last error
+    category/message/time trong PostgreSQL.
+  - Thêm `idempotencyKey` unique, payload conflict 409 và safe handling cho
+    repeated/concurrent request cùng key.
+  - Thêm conditional state transition, completed-job skip và
+    `pnpm email:retry <email-uuid>` để replay failed job.
+- Technical Decisions:
+  - Permanent error dùng `UnrecoverableError`; transient error quay về `PENDING`
+    cho đến khi cạn retry policy.
+  - Stable job ID và PostgreSQL idempotency chỉ đạt at-least-once safety;
+    không bảo đảm exactly-once nếu SMTP nhận mail trước khi state update.
+- File/folder Impact: `prisma/`, `src/emails/`, `src/email-retry.ts`,
+  `.env.example`, `package.json`, `docs/`.
+- Follow-up Actions:
+  - Chạy migration lên PostgreSQL thật và xác minh Redis/BullMQ/Mailpit
+    retry/replay end-to-end khi Docker daemon khả dụng.
+- Verification:
+  - `pnpm typecheck`, `pnpm test` (32 pass), `pnpm lint`, `pnpm build`,
+    `pnpm format:check` và `pnpm exec prisma validate` pass.
+  - Local migration/Redis/Mailpit end-to-end chưa chạy do Docker daemon không
+    khả dụng trong environment hiện tại.

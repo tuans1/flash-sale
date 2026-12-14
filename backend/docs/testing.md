@@ -2,9 +2,9 @@
 
 ## Trạng thái
 
-Vitest và Supertest đã được cấu hình cho Phase 1 và 2. Hiện có 4 service unit
-test, 6 worker processor test case và 5 API test. Redis, PostgreSQL và Mailpit
-local infrastructure được khai báo; retry test thuộc Phase 3.
+Vitest và Supertest đã được cấu hình cho Phase 1-3. Hiện có 32 test cho service,
+worker processor và API. Redis, PostgreSQL và Mailpit local infrastructure được
+khai báo; container integration vẫn chờ xác minh.
 
 ## Cách tiếp cận
 
@@ -69,6 +69,7 @@ Container orchestration và package script được ghi trong backend README.
 - Xử lý lặp một completed job không gây tác dụng.
 - Các request đồng thời cùng key chỉ tạo một email record.
 - Cùng key nhưng payload khác bị từ chối hoặc được xử lý rõ ràng.
+- Manual replay chỉ áp dụng cho failed job hợp lệ và giữ stable email ID.
 
 ### Infrastructure Failure
 
@@ -137,3 +138,12 @@ Phase 2 đã xác minh bằng code và focused test:
   lưu provider failure và phân biệt database failure sau khi gửi.
 - Redis/PostgreSQL/Mailpit end-to-end thực tế chưa chạy vì Docker daemon không
   khả dụng trong environment hiện tại.
+
+Phase 3 đã xác minh bằng code và focused test:
+
+- `pnpm typecheck`, `pnpm test` (32 pass) và `pnpm build` pass.
+- Test chứng minh transient retry, retry exhaustion, permanent fail-fast,
+  terminal-state skip và conditional transition mất quyền xử lý.
+- Service/API test chứng minh repeated key, payload conflict, race tạo record
+  cùng key và manual failed-email replay.
+- SMTP/PostgreSQL/Redis end-to-end vẫn chưa chạy trong environment hiện tại.

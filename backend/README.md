@@ -5,7 +5,7 @@ BullMQ/Redis và gửi qua worker process riêng.
 
 ## Trạng thái hiện tại
 
-Phase 2 đã được triển khai ở mức code:
+Phase 3 đã được triển khai ở mức code:
 
 - NestJS ESM application có thể build và start.
 - Environment được validate bằng Zod.
@@ -19,10 +19,16 @@ Phase 2 đã được triển khai ở mức code:
 - Redis, Mailpit và PostgreSQL được khai báo trong `compose.yaml`.
 - Worker concurrency, structured correlation log và graceful shutdown đã được
   cấu hình.
+- Optional `idempotencyKey` tái sử dụng cùng durable email record; payload
+  khác cùng key trả HTTP 409.
+- BullMQ retry dùng bounded attempts và exponential backoff. Permanent error
+  fail nhanh, transient error retry đến khi cạn policy.
+- `attemptCount`, last error category/message/time được lưu trong PostgreSQL.
+- Completed/failed job được giữ; CLI `email:retry` hỗ trợ replay thủ công.
 - Unit test và Supertest API test đã bao phủ producer/worker boundary.
 
 Xác minh end-to-end với container, Prisma migration và Mailpit vẫn chờ Docker
-daemon khả dụng. Retry/backoff và request idempotency thuộc Phase 3.
+daemon khả dụng.
 
 ## Công nghệ
 
@@ -67,8 +73,9 @@ Gửi email request qua Terminal:
 ```bash
 $body = @{
   recipient = "learner@example.test"
-  subject   = "Phase 2"
+  subject   = "Phase 3"
   content   = "Hello Mailpit"
+  idempotencyKey = "phase-3-demo"
 } | ConvertTo-Json
 
 $response = Invoke-RestMethod `
@@ -91,10 +98,22 @@ pnpm build
 pnpm exec prisma validate
 ```
 
+Điều tra/replay job đã cạn retry:
+
+```bash
+# GET /emails/<id> cho biết status, attemptCount và lastErrorCategory
+pnpm build
+pnpm email:retry <email-uuid>
+```
+
+Chỉ chạy replay sau khi nguyên nhân provider/infrastructure đã được xử lý.
+Command đặt email `FAILED` về `PENDING` bằng conditional update, xóa failed job
+ứng với stable job ID và enqueue job mới với retry budget đầy đủ.
+
 ## Xác minh đã thực hiện
 
 Các command type-check, Vitest, lint, build, format check và Prisma schema
-validation đã được cấu hình. Phase 2 hiện có 15 test unit/API pass. Migration
+validation đã được cấu hình. Phase 3 hiện có 32 test unit/API pass. Migration
 PostgreSQL thật, Redis queue thực tế và nhận email trong Mailpit chưa được xác
 minh trong environment hiện tại vì Docker daemon không chạy.
 

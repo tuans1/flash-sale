@@ -2,9 +2,10 @@
 
 ## Trạng thái
 
-Phase 2 đã triển khai kiến trúc queue/worker: PostgreSQL là source of truth,
-API chỉ lưu và publish job, worker process gửi SMTP độc lập qua `@nestjs/bullmq`.
-Container end-to-end vẫn chờ xác minh local.
+Phase 3 đã triển khai retry, error classification và request idempotency trên
+kiến trúc queue/worker Phase 2. PostgreSQL vẫn là source of truth; API chỉ lưu
+và publish job, worker process gửi SMTP độc lập qua `@nestjs/bullmq`. Container
+end-to-end vẫn chờ xác minh local.
 
 ## Quyết định công nghệ
 
@@ -86,15 +87,17 @@ Trách nhiệm:
 Định nghĩa table và enum thực tế thuộc Prisma schema và migrations, không được
 lặp lại trong tài liệu.
 
-### Queue Producer — Phase 2
+### Queue Producer — Phase 2 và Phase 3
 
 Trách nhiệm:
 
 - Publish job sau khi email record mới được lưu.
 - Dùng email ID làm stable BullMQ job identifier và correlation identifier.
+- Cấu hình bounded attempts và exponential backoff từ environment.
+- Giữ completed/failed job để kiểm tra và replay thủ công.
 - Làm caller nhận thấy lỗi khi publish queue thất bại.
 
-### Worker — Phase 2
+### Worker — Phase 2 và Phase 3
 
 Trách nhiệm:
 
@@ -102,7 +105,9 @@ Trách nhiệm:
 - Bỏ qua công việc đã hoàn tất hoặc không hợp lệ cho transition hiện tại.
 - Gọi email provider đã cấu hình.
 - Cập nhật durable state theo kết quả provider.
-- Đánh dấu provider failure là `FAILED`; BullMQ job hiện có `attempts: 1`.
+- Phân loại provider failure là `TRANSIENT` hoặc `PERMANENT`.
+- Đưa transient failure chưa cạn attempt về `PENDING` để BullMQ retry.
+- Đưa permanent hoặc exhausted failure vào terminal `FAILED`.
 
 Triển khai Phase 2 dùng một worker process với `WORKER_CONCURRENCY` trong khoảng
 1-100. Nhiều worker instance là thí nghiệm ở giai đoạn sau.
@@ -126,7 +131,10 @@ Dùng:
 - Email ID được dùng xuyên suốt API, job và structured log như correlation ID.
 - Structured log cho state transition và failure.
 - Last error được lưu bền vững khi provider thất bại.
-- BullMQ completed/failed state được giữ để kiểm tra Phase 2.
+- `attemptCount`, error category và timestamp được lưu bền vững.
+- Idempotency key có PostgreSQL uniqueness constraint; payload conflict trả
+  HTTP 409.
+- BullMQ completed/failed state được giữ để kiểm tra và replay.
 - Health/readiness check chỉ sau khi infrastructure được thêm.
 
 Metrics dashboard, distributed tracing và alerting bên ngoài không bắt buộc
@@ -178,6 +186,22 @@ sau.
 Timeout, lỗi kết nối và một số provider status error có thể là transient.
 Validation và authentication error là permanent. Phân loại phải rõ ràng thay vì
 retry mọi exception.
+
+Phase 3 chuẩn hóa provider error thành `TRANSIENT` hoặc `PERMANENT`. SMTP
+timeout/connection/4xx tạm thời là transient; authentication, rejection 5xx
+không phải 421 và lỗi không xác định là permanent. Permanent error dùng
+`UnrecoverableError` để BullMQ không tiêu phần retry còn lại.
+
+### Idempotency và giới hạn exactly-once
+
+PostgreSQL uniqueness constraint đảm bảo các request đồng thời cùng key chỉ tạo
+một email record. Cùng key với payload khác trả 409. Stable BullMQ job ID và
+terminal-state check ngăn completed job gửi lại.
+
+Thiết kế này không chứng minh exactly-once tại SMTP: process có thể chết sau
+khi provider nhận email nhưng trước khi durable `SENT` được lưu. API/worker chỉ
+đạt at-least-once safety và yêu cầu provider idempotency support nếu cần bảo
+đảm mạnh hơn.
 
 ## External Integration
 

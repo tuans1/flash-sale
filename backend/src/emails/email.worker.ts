@@ -40,7 +40,10 @@ export class EmailWorker
   }
 
   async process(job: Job<EmailJobData, void>): Promise<void> {
-    await this.processor.process(job.data);
+    await this.processor.process(job.data, {
+      attemptNumber: job.attemptsMade + 1,
+      maxAttempts: job.opts.attempts ?? 1,
+    });
   }
 
   @OnWorkerEvent('completed')
