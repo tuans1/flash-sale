@@ -11,6 +11,13 @@ import {
   type EmailRecord,
 } from './email.types.js';
 
+/**
+ * Điều phối đường submit email: tái sử dụng request idempotent, lưu durable
+ * record và enqueue tham chiếu công việc cho worker.
+ *
+ * Service không gọi SMTP. HTTP chỉ được xác nhận sau khi persistence và enqueue
+ * hoàn tất; lỗi queue không xóa record PENDING đã lưu.
+ */
 @Injectable()
 export class EmailService {
   constructor(
@@ -33,6 +40,8 @@ export class EmailService {
         try {
           email = await this.repository.createPending(input);
         } catch (error: unknown) {
+          // Các request đồng thời có thể cùng vượt qua lookup; unique constraint
+          // quyết định một request thắng và các request còn lại phải đọc lại.
           const concurrent = await this.repository.findByIdempotencyKey(
             input.idempotencyKey,
           );
@@ -59,6 +68,8 @@ export class EmailService {
         correlationId: email.id,
       });
     } catch (error: unknown) {
+      // Giữ record đã lưu để caller/operator phân biệt persistence thành công
+      // với failure khi bàn giao công việc sang queue.
       throw new ServiceUnavailableException(
         {
           statusCode: 503,
@@ -80,6 +91,8 @@ export class EmailService {
       existing.subject !== input.subject ||
       existing.content !== input.content
     ) {
+      // Một key đại diện cho một logical operation; payload khác không thể tái
+      // sử dụng record cũ mà không làm caller hiểu sai kết quả.
       throw new ConflictException(
         `Idempotency key ${input.idempotencyKey} was already used with different email content`,
       );
@@ -107,6 +120,7 @@ export class EmailService {
       const reset = await this.repository.resetFailed(id);
 
       if (!reset) {
+        // State có thể đổi giữa lúc kiểm tra eligibility và conditional reset.
         throw new ConflictException(`Email ${id} state changed during replay`);
       }
     }
@@ -117,6 +131,8 @@ export class EmailService {
         correlationId: email.id,
       });
     } catch (error: unknown) {
+      // Reset và enqueue không cùng transaction; lỗi ở đây để lại email PENDING
+      // thay vì báo sai rằng replay đã được nhận.
       throw new ServiceUnavailableException(
         {
           statusCode: 503,

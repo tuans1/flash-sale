@@ -3,6 +3,11 @@ import { AppModule } from './app.module.js';
 import { EmailService } from './emails/email.service.js';
 import { emailIdSchema } from './emails/email.schema.js';
 
+/**
+ * CLI vận hành để reset email FAILED/PENDING đủ điều kiện và tạo lại BullMQ
+ * job. App context vẫn khởi tạo toàn bộ dependency của API nhưng không mở HTTP
+ * listener; context luôn được đóng để giải phóng Prisma và Redis connections.
+ */
 async function replayFailedEmail(): Promise<void> {
   const input = process.argv[2];
   const result = emailIdSchema.safeParse(input);

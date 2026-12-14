@@ -9,6 +9,12 @@ import type {
 } from './email.types.js';
 import { ProviderDeliveryError } from './email.types.js';
 
+/**
+ * Chuẩn hóa lỗi Nodemailer thành retry category mà worker có thể xử lý.
+ *
+ * Network/DNS timeout và SMTP 4xx được xem là transient; error không khớp
+ * policy được giữ là permanent để tránh retry không có cơ sở rõ ràng.
+ */
 export function classifySmtpDeliveryError(
   error: unknown,
 ): ProviderDeliveryError {
@@ -42,6 +48,10 @@ export function classifySmtpDeliveryError(
   return new ProviderDeliveryError(category, message, { cause: error });
 }
 
+/**
+ * Adapter SMTP cô lập Nodemailer và connection detail khỏi business processing.
+ * Provider chỉ gửi payload đã validate rồi trả message ID nếu SMTP cung cấp.
+ */
 @Injectable()
 export class SmtpEmailProvider implements EmailProvider {
   private readonly from: string;

@@ -8,6 +8,12 @@ import { EmailJobProcessor } from './email-job.processor.js';
 import { EMAIL_QUEUE_NAME } from './email-queue.producer.js';
 import type { EmailJobData } from './email.types.js';
 
+/**
+ * Worker BullMQ chạy trong process riêng với API.
+ *
+ * WorkerHost chuyển job và metadata retry hiện tại vào EmailJobProcessor,
+ * đồng thời ghi lifecycle event để correlation với email bền vững.
+ */
 @Injectable()
 @Processor(
   { name: EMAIL_QUEUE_NAME, configKey: WORKER_BULL_CONFIG },
@@ -27,6 +33,8 @@ export class EmailWorker
   }
 
   async onApplicationBootstrap(): Promise<void> {
+    // Concurrency giới hạn số job đồng thời trong process này; nó không tạo
+    // thêm thread hoặc process.
     this.worker.concurrency = this.config.get('WORKER_CONCURRENCY', {
       infer: true,
     });
@@ -41,6 +49,7 @@ export class EmailWorker
 
   async process(job: Job<EmailJobData, void>): Promise<void> {
     await this.processor.process(job.data, {
+      // attemptsMade chỉ đếm attempt đã thất bại trước execution hiện tại.
       attemptNumber: job.attemptsMade + 1,
       maxAttempts: job.opts.attempts ?? 1,
     });

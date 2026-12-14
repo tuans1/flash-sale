@@ -21,6 +21,12 @@ function createRedisConnection(
   };
 }
 
+/**
+ * Cấu hình BullMQ global với connection riêng cho producer và worker.
+ *
+ * Worker tắt giới hạn retry mặc định của Redis command để BullMQ duy trì
+ * blocking connection qua các lần Redis tạm thời mất kết nối.
+ */
 @Global()
 @Module({
   imports: [
