@@ -7,6 +7,12 @@ const environmentSchema = z
       .default('development'),
     APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DATABASE_URL: z.url(),
+    REDIS_HOST: z.string().min(1),
+    REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
+    REDIS_DB: z.coerce.number().int().min(0).max(15).default(0),
+    REDIS_USERNAME: z.string().optional(),
+    REDIS_PASSWORD: z.string().optional(),
+    WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(1),
     SMTP_HOST: z.string().min(1),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535),
     SMTP_SECURE: z

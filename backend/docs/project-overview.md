@@ -14,16 +14,18 @@ hoàn thiện nhiều tính năng nghiệp vụ.
 
 ## Trạng thái hiện tại
 
-**Phase 1 synchronous baseline đã triển khai.**
+**Phase 2 asynchronous queue processing đã triển khai ở mức code; xác minh
+container local còn chờ.**
 
 Repository hiện có NestJS ESM application, Prisma schema/migration đầu tiên,
-email API, SMTP adapter, test, scripts và Docker Compose cho PostgreSQL/Mailpit.
-API Phase 1 gửi email trực tiếp trong request path; Phase 2 mới chuyển việc này
-sang worker bất đồng bộ. Redis và BullMQ chưa được triển khai.
+email API, BullMQ producer, worker process, SMTP adapter, test, scripts và
+Docker Compose cho PostgreSQL/Redis/Mailpit. API lưu email ở `PENDING`, enqueue
+job rồi trả acknowledgement; worker đọc durable state và gửi SMTP độc lập.
 
-Type-check, Vitest, lint, build, format check và Prisma schema validation đã
-pass. Migration PostgreSQL thật và Mailpit delivery chưa được xác minh trong
-environment phát triển hiện tại vì Docker daemon không chạy.
+Type-check, 15 test, lint, build, format check và Prisma schema validation được
+dùng để xác minh code. Migration PostgreSQL thật, Redis queue thực tế và Mailpit
+delivery chưa được xác minh trong environment phát triển hiện tại vì Docker
+daemon không chạy.
 
 Repository cũng có một React frontend flash-sale riêng, đang trỏ tới backend
 đã bị loại bỏ trước khi chuyển hướng sang hệ thống email. Frontend đó không
@@ -116,13 +118,13 @@ Dự án ban đầu không bao gồm:
 | API validation | Zod | Đã cài |
 | Persistence | PostgreSQL | Schema/migration Phase 1 |
 | ORM | Prisma 7 | Đã cấu hình |
-| Queue | BullMQ trên Redis | Đề xuất dependency và cấu hình |
+| Queue | BullMQ trên Redis | Phase 2 đã cấu hình |
 | Scheduling | BullMQ delayed jobs | Phase sau |
 | Gửi email | SMTP adapter | Phase 1 đã triển khai |
 | Kiểm tra email cục bộ | Mailpit | Đã cấu hình, chưa xác minh trong environment hiện tại |
 | Unit test | Vitest | Đã cấu hình và pass |
 | API/integration test | Supertest | API test đã cấu hình và pass |
-| Local infrastructure | Docker Compose | PostgreSQL/Mailpit đã cấu hình |
+| Local infrastructure | Docker Compose | PostgreSQL/Redis/Mailpit đã cấu hình |
 
 Các dependency hiện có sẽ được rà soát lại khi mỗi phase bắt đầu. Các thư viện
 còn sót từ backend flash-sale trước đây sẽ không tự động được giữ nếu dự án

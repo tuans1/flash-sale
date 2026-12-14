@@ -1,21 +1,26 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { EmailController } from './email.controller.js';
+import {
+  EMAIL_QUEUE_NAME,
+  EmailQueueProducer,
+} from './email-queue.producer.js';
 import { EmailService } from './email.service.js';
-import { EMAIL_PROVIDER, EmailRepository } from './email.types.js';
+import { EmailJobProducer, EmailRepository } from './email.types.js';
 import { PrismaEmailRepository } from './prisma-email.repository.js';
-import { SmtpEmailProvider } from './smtp-email.provider.js';
 
 @Module({
+  imports: [BullModule.registerQueue({ name: EMAIL_QUEUE_NAME })],
   controllers: [EmailController],
   providers: [
     EmailService,
     {
-      provide: EmailRepository,
-      useClass: PrismaEmailRepository,
+      provide: EmailJobProducer,
+      useClass: EmailQueueProducer,
     },
     {
-      provide: EMAIL_PROVIDER,
-      useClass: SmtpEmailProvider,
+      provide: EmailRepository,
+      useClass: PrismaEmailRepository,
     },
   ],
 })

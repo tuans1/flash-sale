@@ -1,10 +1,10 @@
 # Workflow
 
-Workflow 1 hiện là synchronous baseline Phase 1: API lưu record rồi gọi SMTP
-trong cùng request. Idempotency, queue và worker mô tả bên dưới vẫn thuộc các
-phase sau và chưa được triển khai.
+Phase 2 đã chuyển delivery ra khỏi HTTP request path. API chỉ lưu record và
+enqueue BullMQ job; worker riêng chịu trách nhiệm SMTP. Retry/backoff và
+idempotency vẫn thuộc Phase 3.
 
-## 1. Gửi Email Request — Phase 1
+## 1. Gửi Email Request — Phase 2
 
 ### Trigger
 
@@ -14,16 +14,15 @@ Client gửi email request đã validate tới REST API.
 
 - Email controller và service
 - PostgreSQL/Prisma
-- SMTP provider
+- BullMQ queue producer
+- Redis
 
 ### Các bước
 
 1. Validate request payload.
 2. Lưu email record mới ở `PENDING`.
-3. Chuyển record sang `PROCESSING`.
-4. Gửi email qua SMTP.
-5. Lưu `SENT` và provider message ID, hoặc `FAILED` và lỗi gần nhất.
-6. Trả record đã ghi nhận.
+3. Tạo BullMQ job với job ID và correlation ID bằng email ID.
+4. Trả record `PENDING` sau khi enqueue thành công.
 
 ### State change
 
@@ -33,8 +32,9 @@ Client gửi email request đã validate tới REST API.
 
 - Validation failure trả client error và không tạo record.
 - Database failure trả lỗi và không publish job.
-- SMTP failure được lưu ở `FAILED` và API trả lỗi 502.
-- Database failure được báo ra; không được ghi đè thành lỗi provider.
+- Redis/enqueue failure trả 503; durable record vẫn ở `PENDING`.
+- API không gọi SMTP nên provider failure không làm thay đổi HTTP response đã
+  acknowledgement.
 
 ### Cân nhắc concurrency
 
@@ -61,22 +61,23 @@ Worker nhận job từ BullMQ.
 3. Đánh dấu processing và ghi attempt.
 4. Gửi email qua provider.
 5. Ghi nhận thành công hoặc phân loại lỗi.
-6. Hoàn tất job khi thành công.
-7. Throw retryable error khi BullMQ cần lập lịch attempt tiếp theo.
+6. Khi provider lỗi, lưu `FAILED` rồi throw để BullMQ đánh dấu job failed.
+7. Hoàn tất job khi durable state đã được lưu.
 
 ### State change
 
 `PENDING -> PROCESSING -> SENT`
 
-Với retryable error, email trở về pending/retrying state và job được lập lịch
-lại theo queue policy.
+Phase 2 cấu hình một attempt. Retryable/permanent classification và retry policy
+được thêm ở Phase 3.
 
 ### Xử lý lỗi
 
 - Record bị thiếu gây lỗi nhưng không gọi provider.
 - Invalid state được xử lý idempotent thay vì tự động gửi lại.
-- Transient network/provider error được retry.
-- Permanent validation hoặc provider error đưa email vào failed state.
+- Provider error đưa email vào `FAILED`; BullMQ job chuyển failed.
+- Database failure sau khi gửi được báo riêng và không bị ghi đè thành lỗi
+  provider.
 
 ### Cân nhắc concurrency
 

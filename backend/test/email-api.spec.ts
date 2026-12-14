@@ -5,9 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmailController } from '../src/emails/email.controller.js';
 import { EmailService } from '../src/emails/email.service.js';
 import {
-  EMAIL_PROVIDER,
+  EmailJobProducer,
   EmailRepository,
-  type EmailProvider,
   type EmailRecord,
 } from '../src/emails/email.types.js';
 
@@ -17,12 +16,12 @@ const now = new Date('2026-12-12T00:00:00.000Z');
 describe('Email API', () => {
   let app: INestApplication;
   let records: EmailRecord[];
-  let provider: EmailProvider;
+  let producer: EmailJobProducer;
 
   beforeEach(async () => {
     records = [];
-    provider = {
-      send: vi.fn(async () => ({ messageId: 'mailpit-message-id' })),
+    producer = {
+      enqueue: vi.fn(async () => undefined),
     };
 
     const repository: EmailRepository = {
@@ -65,7 +64,7 @@ describe('Email API', () => {
       providers: [
         EmailService,
         { provide: EmailRepository, useValue: repository },
-        { provide: EMAIL_PROVIDER, useValue: provider },
+        { provide: EmailJobProducer, useValue: producer },
       ],
     }).compile();
 
@@ -87,7 +86,7 @@ describe('Email API', () => {
     await app.close();
   });
 
-  it('creates and delivers a valid email', async () => {
+  it('creates and queues a valid email', async () => {
     const response = await request(app.getHttpServer())
       .post('/emails')
       .send({
@@ -100,11 +99,14 @@ describe('Email API', () => {
     expect(response.body).toMatchObject({
       id: emailId,
       recipient: 'learner@example.test',
-      status: 'SENT',
-      providerMessageId: 'mailpit-message-id',
+      status: 'PENDING',
+      providerMessageId: null,
     });
     expect(records).toHaveLength(1);
-    expect(provider.send).toHaveBeenCalledOnce();
+    expect(producer.enqueue).toHaveBeenCalledWith({
+      emailId,
+      correlationId: emailId,
+    });
   });
 
   it('rejects invalid content without creating a record', async () => {
@@ -119,7 +121,7 @@ describe('Email API', () => {
 
     expect(response.body.message).toBeDefined();
     expect(records).toHaveLength(0);
-    expect(provider.send).not.toHaveBeenCalled();
+    expect(producer.enqueue).not.toHaveBeenCalled();
   });
 
   it('returns the durable email status', async () => {
@@ -133,11 +135,13 @@ describe('Email API', () => {
       .get(`/emails/${emailId}`)
       .expect(200);
 
-    expect(response.body).toMatchObject({ id: emailId, status: 'SENT' });
+    expect(response.body).toMatchObject({ id: emailId, status: 'PENDING' });
   });
 
-  it('returns a clear 502 after persisting an SMTP failure', async () => {
-    vi.mocked(provider.send).mockRejectedValueOnce(new Error('SMTP down'));
+  it('returns a clear 503 after retaining an unqueued record', async () => {
+    vi.mocked(producer.enqueue).mockRejectedValueOnce(
+      new Error('Redis unavailable'),
+    );
 
     const response = await request(app.getHttpServer())
       .post('/emails')
@@ -146,12 +150,12 @@ describe('Email API', () => {
         subject: 'Phase 1',
         content: 'Failure path',
       })
-      .expect(502);
+      .expect(503);
 
     expect(response.body.message).toContain(emailId);
     expect(records[0]).toMatchObject({
-      status: 'FAILED',
-      lastError: 'SMTP down',
+      status: 'PENDING',
+      lastError: null,
     });
   });
 

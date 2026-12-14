@@ -2,20 +2,20 @@
 
 ## Trạng thái
 
-Vitest và Supertest đã được cấu hình cho Phase 1. Hiện có 4 service unit test,
-5 API test và PostgreSQL/Mailpit local infrastructure được khai báo. Queue,
-worker và retry test vẫn thuộc phase sau.
+Vitest và Supertest đã được cấu hình cho Phase 1 và 2. Hiện có 4 service unit
+test, 6 worker processor test case và 5 API test. Redis, PostgreSQL và Mailpit
+local infrastructure được khai báo; retry test thuộc Phase 3.
 
 ## Cách tiếp cận
 
 Dùng tầng kiểm thử nhỏ nhất nhưng đủ tin cậy cho từng hành vi:
 
-1. **Unit test** cho validation, state transition, provider error
-   classification và service decision.
+1. **Unit test** cho validation, state transition, producer failure và worker
+   decision.
 2. **Integration test** cho Prisma persistence, BullMQ job creation và provider
    adapter boundary.
 3. **API test** bằng Supertest cho HTTP validation, acknowledgement, status và
-   idempotency.
+   enqueue failure.
 4. **End-to-end local test** với PostgreSQL, Redis, Mailpit, API và worker cho
    toàn bộ delivery flow.
 5. **Failure/concurrency test tập trung** sau khi luồng cơ bản ổn định.
@@ -23,17 +23,16 @@ Dùng tầng kiểm thử nhỏ nhất nhưng đủ tin cậy cho từng hành v
 Không thêm test framework khác nếu công cụ hiện có vẫn kiểm thử được kịch bản
 cụ thể.
 
-## Test Environment dự kiến
+## Test Environment
 
-- PostgreSQL database riêng cho test
-- Redis database/namespace riêng
+- PostgreSQL database riêng cho test — cấu hình trong local environment
+- Redis database/namespace riêng — cấu hình qua `REDIS_*`
 - Mailpit SMTP server
 - Provider double xác định để tạo lỗi có kiểm soát
 - Cleanup rõ ràng; không dùng lệnh reset mang tính phá hủy với database chưa xác
   định
 
-Container orchestration và package script sẽ được ghi trong backend README khi
-đã triển khai.
+Container orchestration và package script được ghi trong backend README.
 
 ## Kịch bản cốt lõi
 
@@ -48,20 +47,24 @@ Container orchestration và package script sẽ được ghi trong backend READM
 
 - Email trong queue được worker nhận và gửi tới Mailpit.
 - Một request tạo một logical BullMQ job.
-- Worker concurrency không làm thay đổi email record không liên quan.
+- Worker đọc durable state trước khi gọi provider.
+- `WORKER_CONCURRENCY` được validate trong khoảng 1-100.
 - Khi worker shutdown, worker ngừng nhận việc và hoàn tất hoặc giải phóng active
   work an toàn theo lifecycle đã cấu hình.
 
-### Failure và Retry
+### Failure ở Phase 2
+
+- Provider failure lưu `FAILED` và làm BullMQ job failed.
+- Job chỉ có một attempt trong Phase 2.
+- Redis failure lúc enqueue trả 503 và giữ email ở `PENDING`.
+- Database failure sau provider send không bị xử lý như provider failure.
+- Khởi động lại worker không gửi lại delivery đã hoàn tất.
+
+### Retry và Idempotency — Phase 3
 
 - Transient provider error lập lịch thêm một attempt.
 - Permanent provider error không tiêu retry budget.
-- Recoverable provider failure cuối cùng thành công.
-- Retry exhaustion ghi terminal failure và để lại failed job có thể kiểm tra.
-- Khởi động lại worker không gửi lại delivery đã hoàn tất.
-
-### Idempotency
-
+- Retry exhaustion để lại failed job có thể kiểm tra.
 - Request lặp cùng key trả cùng kết quả bền vững.
 - Xử lý lặp một completed job không gây tác dụng.
 - Các request đồng thời cùng key chỉ tạo một email record.
@@ -88,7 +91,7 @@ Mỗi kịch bản phải kiểm tra state có thể quan sát, không chỉ log
 
 ## Lệnh xác minh
 
-Các lệnh Phase 1 hiện có:
+Các lệnh hiện có:
 
 ```bash
 pnpm typecheck
@@ -124,3 +127,13 @@ Phase 1 đã ghi:
 - HTTP smoke test cho Zod UUID validation trả 400 đúng.
 - Docker daemon không chạy nên migration deploy và Mailpit end-to-end chưa được
   xác minh trong environment hiện tại.
+
+Phase 2 đã xác minh bằng code và focused test:
+
+- `pnpm typecheck`, `pnpm test` (15 pass) và `pnpm build` pass.
+- Test chứng minh API trả `PENDING` sau enqueue và không gọi provider.
+- Test chứng minh enqueue failure trả 503 nhưng không xóa durable record.
+- Test chứng minh worker xử lý `PENDING`/`PROCESSING`, bỏ qua terminal state,
+  lưu provider failure và phân biệt database failure sau khi gửi.
+- Redis/PostgreSQL/Mailpit end-to-end thực tế chưa chạy vì Docker daemon không
+  khả dụng trong environment hiện tại.

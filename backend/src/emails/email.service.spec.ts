@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EmailService } from './email.service.js';
 import type {
   CreateEmailInput,
-  EmailProvider,
+  EmailJobProducer,
   EmailRecord,
   EmailRepository,
 } from './email.types.js';
@@ -48,44 +48,43 @@ function repository(): EmailRepository {
 }
 
 describe('EmailService', () => {
-  it('persists the state transitions after a successful delivery', async () => {
+  it('persists and enqueues a pending email without delivering it', async () => {
     const store = repository();
-    const provider: EmailProvider = {
-      send: vi.fn(async () => ({ messageId: 'smtp-message-id' })),
+    const producer: EmailJobProducer = {
+      enqueue: vi.fn(async () => undefined),
     };
-    const service = new EmailService(store, provider);
+    const service = new EmailService(store, producer);
 
     const result = await service.submit(input);
 
-    expect(result.status).toBe('SENT');
+    expect(result.status).toBe('PENDING');
     expect(store.createPending).toHaveBeenCalledWith(input);
-    expect(store.markProcessing).toHaveBeenCalledWith(result.id);
-    expect(provider.send).toHaveBeenCalledWith(input);
-    expect(store.markSent).toHaveBeenCalledWith(result.id, 'smtp-message-id');
+    expect(producer.enqueue).toHaveBeenCalledWith({
+      emailId: result.id,
+      correlationId: result.id,
+    });
+    expect(store.markProcessing).not.toHaveBeenCalled();
+    expect(store.markSent).not.toHaveBeenCalled();
   });
 
-  it('marks a provider failure as FAILED and reports the delivery error', async () => {
+  it('reports an enqueue failure after retaining the pending record', async () => {
     const store = repository();
-    const provider: EmailProvider = {
-      send: vi.fn(async () => {
-        throw new Error('SMTP unavailable');
+    const producer: EmailJobProducer = {
+      enqueue: vi.fn(async () => {
+        throw new Error('Redis unavailable');
       }),
     };
-    const service = new EmailService(store, provider);
+    const service = new EmailService(store, producer);
 
     await expect(service.submit(input)).rejects.toMatchObject({
-      status: 502,
+      status: 503,
     });
-    expect(store.markFailed).toHaveBeenCalledWith(
-      '8bbcf7d9-9c0f-4f0d-8ddc-fc1f02d82aa8',
-      'SMTP unavailable',
-    );
-    expect(store.markSent).not.toHaveBeenCalled();
+    expect(store.createPending).toHaveBeenCalledOnce();
   });
 
   it('surfaces a missing email as not found', async () => {
     const service = new EmailService(repository(), {
-      send: vi.fn(),
+      enqueue: vi.fn(),
     });
 
     await expect(service.getById('missing')).rejects.toBeInstanceOf(
@@ -93,16 +92,15 @@ describe('EmailService', () => {
     );
   });
 
-  it('does not report a persistence failure as an SMTP failure', async () => {
+  it('does not enqueue when persistence fails', async () => {
     const store = repository();
-    vi.mocked(store.markSent).mockRejectedValueOnce(
+    vi.mocked(store.createPending).mockRejectedValueOnce(
       new Error('Database unavailable'),
     );
-    const service = new EmailService(store, {
-      send: vi.fn(async () => ({ messageId: 'smtp-message-id' })),
-    });
+    const producer = { enqueue: vi.fn(async () => undefined) };
+    const service = new EmailService(store, producer);
 
     await expect(service.submit(input)).rejects.toThrow('Database unavailable');
-    expect(store.markFailed).not.toHaveBeenCalled();
+    expect(producer.enqueue).not.toHaveBeenCalled();
   });
 });

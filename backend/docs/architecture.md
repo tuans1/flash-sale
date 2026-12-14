@@ -2,9 +2,9 @@
 
 ## Trạng thái
 
-Đây là kiến trúc đích cho email backend. Phase 1 hiện dùng PostgreSQL, Prisma
-và SMTP trong HTTP request path như synchronous baseline. Queue và worker ở
-Phase 2 vẫn là kiến trúc dự kiến, chưa tồn tại.
+Phase 2 đã triển khai kiến trúc queue/worker: PostgreSQL là source of truth,
+API chỉ lưu và publish job, worker process gửi SMTP độc lập qua `@nestjs/bullmq`.
+Container end-to-end vẫn chờ xác minh local.
 
 ## Quyết định công nghệ
 
@@ -91,7 +91,7 @@ lặp lại trong tài liệu.
 Trách nhiệm:
 
 - Publish job sau khi email record mới được lưu.
-- Dùng stable job identifier suy ra từ email request.
+- Dùng email ID làm stable BullMQ job identifier và correlation identifier.
 - Làm caller nhận thấy lỗi khi publish queue thất bại.
 
 ### Worker — Phase 2
@@ -102,10 +102,10 @@ Trách nhiệm:
 - Bỏ qua công việc đã hoàn tất hoặc không hợp lệ cho transition hiện tại.
 - Gọi email provider đã cấu hình.
 - Cập nhật durable state theo kết quả provider.
-- Để BullMQ retry các lỗi được phân loại là transient.
+- Đánh dấu provider failure là `FAILED`; BullMQ job hiện có `attempts: 1`.
 
-Triển khai Phase 2 sẽ dùng một worker process với concurrency cấu hình được. Nhiều
-worker instance là thí nghiệm ở giai đoạn sau.
+Triển khai Phase 2 dùng một worker process với `WORKER_CONCURRENCY` trong khoảng
+1-100. Nhiều worker instance là thí nghiệm ở giai đoạn sau.
 
 ### Email Provider
 
@@ -123,10 +123,10 @@ phát triển thành provider-routing framework trước khi thực sự cần n
 
 Dùng:
 
-- Correlation ID truyền từ HTTP request tới queued job.
+- Email ID được dùng xuyên suốt API, job và structured log như correlation ID.
 - Structured log cho state transition và failure.
-- Attempt count và thông tin lỗi gần nhất được lưu bền vững.
-- BullMQ retry configuration và khả năng kiểm tra failed job.
+- Last error được lưu bền vững khi provider thất bại.
+- BullMQ completed/failed state được giữ để kiểm tra Phase 2.
 - Health/readiness check chỉ sau khi infrastructure được thêm.
 
 Metrics dashboard, distributed tracing và alerting bên ngoài không bắt buộc
@@ -168,9 +168,10 @@ thực thi trùng và dùng stable job identity, state check và provider semant
 
 ### Database/queue consistency
 
-Phase đầu sẽ giữ enqueue boundary rõ ràng và kiểm thử các failure mode. Chưa
-thêm transactional outbox nếu chiến lược recovery triển khai đáp ứng yêu cầu
-consistency.
+Phase 2 lưu PostgreSQL record trước rồi enqueue. Nếu Redis thất bại, API trả
+503 và record còn ở `PENDING` để caller và operator không nhận nhầm thành
+success. Chưa thêm transactional outbox; repeat/recovery tự động thuộc phase
+sau.
 
 ### Phân loại lỗi provider
 

@@ -1,7 +1,7 @@
 # Implementation Roadmap
 
-Đây là bộ theo dõi phát triển chính. Phase 1 đã được triển khai; xác minh
-container cục bộ còn bị chặn do Docker daemon không chạy.
+Đây là bộ theo dõi phát triển chính. Phase 1 và implementation Phase 2 đã được
+triển khai; xác minh container cục bộ còn bị chặn do Docker daemon không chạy.
 
 ## Phase 1: Foundation và Synchronous Baseline
 
@@ -95,7 +95,7 @@ Không có.
 
 ### Trạng thái
 
-**Đang lên kế hoạch (`Planned`)**
+**Đã triển khai, xác minh container local còn chờ (`Implemented — partial verification`)**
 
 ### Mục tiêu
 
@@ -129,17 +129,18 @@ BullMQ và Redis.
 
 ### Implementation Tasks
 
-1. Thêm Redis và BullMQ configuration với startup validation.
-2. Thêm Redis vào Docker infrastructure cục bộ.
-3. Tạo queue module và email producer.
-4. Refactor API để chỉ lưu và enqueue, không gọi SMTP.
-5. Tạo worker bootstrap và consumer.
-6. Đọc durable state trước khi xử lý từng job.
-7. Thêm worker concurrency configuration có giới hạn.
-8. Thêm structured request/job correlation identifier.
-9. Cài graceful shutdown cho API và worker.
-10. Kiểm thử end-to-end đường API/queue/worker/Mailpit.
-11. Kiểm thử Redis và PostgreSQL failure boundary.
+1. [x] Thêm Redis và BullMQ configuration với startup validation.
+2. [x] Thêm Redis vào Docker infrastructure cục bộ.
+3. [x] Tạo queue module và email producer.
+4. [x] Refactor API để chỉ lưu và enqueue, không gọi SMTP.
+5. [x] Tạo worker bootstrap và consumer.
+6. [x] Đọc durable state trước khi xử lý từng job.
+7. [x] Thêm worker concurrency configuration có giới hạn.
+8. [x] Thêm structured request/job correlation identifier.
+9. [x] Cài graceful shutdown cho API và worker.
+10. [ ] Kiểm thử end-to-end đường API/queue/worker/Mailpit.
+11. [x] Kiểm thử Redis enqueue và PostgreSQL failure boundary bằng unit/API
+       test; tích hợp infrastructure thật còn chờ.
 
 ### Hành vi hệ thống dự kiến
 
@@ -159,9 +160,12 @@ Dừng worker không làm mất queued work.
 ### Completion Criteria
 
 - API và worker chạy bằng các lệnh riêng.
-- Mailpit chỉ nhận email qua worker.
-- Có thể kiểm tra cả queue state và email state.
-- Kịch bản queue interruption có test tự động hoặc quy trình lặp lại được.
+- Mailpit chỉ nhận email qua worker — code đã tách, local delivery còn chờ xác
+  minh.
+- Có thể kiểm tra cả queue state và email state; queue state giữ BullMQ
+  completed/failed job để kiểm tra Phase 2.
+- Processor test xác nhận state `PROCESSING` bị worker trước đó gián đoạn được
+  tiếp tục; interruption thực tế với container còn chờ.
 
 ### Ngoài phạm vi
 

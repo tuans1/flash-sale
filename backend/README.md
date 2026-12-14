@@ -1,28 +1,34 @@
 # Email Processing & Delivery Backend
 
-Backend học tập dùng NestJS để gửi email, lưu trạng thái bền vững và tách
-provider qua interface nhỏ.
+Backend học tập dùng NestJS để tiếp nhận email request, đưa công việc vào
+BullMQ/Redis và gửi qua worker process riêng.
 
 ## Trạng thái hiện tại
 
-Phase 1 đã được triển khai:
+Phase 2 đã được triển khai ở mức code:
 
 - NestJS ESM application có thể build và start.
 - Environment được validate bằng Zod.
 - PostgreSQL/Prisma lưu email và trạng thái `PENDING`, `PROCESSING`, `SENT`,
   `FAILED`.
-- `POST /emails` validate request, lưu record và gửi trực tiếp qua SMTP.
+- `POST /emails` validate request, lưu record và enqueue BullMQ job; request
+  không gọi SMTP trực tiếp.
 - `GET /emails/:id` trả trạng thái hiện tại.
-- Mailpit/PostgreSQL được khai báo trong `compose.yaml`.
-- Unit test và Supertest API test đã được cấu hình.
+- Worker process độc lập nhận job, đọc durable state, gửi SMTP và cập nhật kết
+  quả.
+- Redis, Mailpit và PostgreSQL được khai báo trong `compose.yaml`.
+- Worker concurrency, structured correlation log và graceful shutdown đã được
+  cấu hình.
+- Unit test và Supertest API test đã bao phủ producer/worker boundary.
 
-Đây là synchronous baseline có chủ đích. Phase 2 sẽ chuyển SMTP delivery ra
-khỏi HTTP request path bằng BullMQ worker. Redis và BullMQ chưa được cấu hình.
+Xác minh end-to-end với container, Prisma migration và Mailpit vẫn chờ Docker
+daemon khả dụng. Retry/backoff và request idempotency thuộc Phase 3.
 
 ## Công nghệ
 
 - TypeScript, Node.js và NestJS 12 ESM
 - PostgreSQL và Prisma 7
+- Redis, BullMQ và `@nestjs/bullmq`
 - Zod, Vitest và Supertest
 - Nodemailer với Mailpit cục bộ
 - pnpm và Docker Compose
@@ -46,16 +52,22 @@ Mailpit UI: <http://localhost:8025>
 
 ## Chạy và kiểm tra
 
+Chạy API và worker trong hai terminal riêng:
+
 ```bash
 pnpm start:dev
 ```
 
-Gửi email baseline qua Terminal:
+```bash
+pnpm start:worker:dev
+```
+
+Gửi email request qua Terminal:
 
 ```bash
 $body = @{
   recipient = "learner@example.test"
-  subject   = "Phase 1"
+  subject   = "Phase 2"
   content   = "Hello Mailpit"
 } | ConvertTo-Json
 
@@ -82,8 +94,9 @@ pnpm exec prisma validate
 ## Xác minh đã thực hiện
 
 Các command type-check, Vitest, lint, build, format check và Prisma schema
-validation đã pass. Migration PostgreSQL thật và nhận email trong Mailpit chưa
-được xác minh trong environment hiện tại vì Docker daemon không chạy.
+validation đã được cấu hình. Phase 2 hiện có 15 test unit/API pass. Migration
+PostgreSQL thật, Redis queue thực tế và nhận email trong Mailpit chưa được xác
+minh trong environment hiện tại vì Docker daemon không chạy.
 
 ## Phạm vi
 

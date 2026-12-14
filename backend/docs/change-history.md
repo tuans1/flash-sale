@@ -89,3 +89,31 @@ Dùng cho bug fix nhỏ hoặc refactor đơn giản, tối đa 1-3 bullet:
   - HTTP smoke test trả 400 cho UUID không hợp lệ.
   - `pnpm prisma:migrate:deploy` chưa chạy thành công trong environment hiện tại
     vì database/Docker daemon không khả dụng.
+
+## [2026-12-13] SIGNIFICANT - Phase 2 Asynchronous Queue Processing
+
+- Phase: Phase 2
+- Summary: Chuyển SMTP delivery khỏi API request path và xử lý qua BullMQ worker
+  process riêng trên Redis.
+- Changes:
+  - Thêm Redis environment validation, BullMQ Nest module, queue producer,
+    stable job/correlation ID và `attempts: 1`.
+  - Thêm worker entry point, configurable concurrency, durable-state processor,
+    structured job log và graceful BullMQ lifecycle.
+  - Thêm 6 worker test case; API/service test hiện xác minh enqueue success và
+    failure boundary thay cho SMTP trong request path.
+- Technical Decisions:
+  - PostgreSQL tiếp tục là source of truth; BullMQ job chỉ chứa email ID và
+    correlation ID.
+  - API trả 503 khi enqueue thất bại và giữ record `PENDING`; chưa thêm outbox.
+  - Retry/backoff, idempotency key và duplicate-provider protection thuộc
+    Phase 3.
+- File/folder Impact: `src/queue/`, `src/emails/`, `src/worker.module.ts`,
+  `src/worker-main.ts`, `compose.yaml`, `.env.example`, `package.json`.
+- Follow-up Actions:
+  - Chạy Docker, migration, API, worker và xác minh mail thực tế trong Mailpit.
+  - Test queue interruption với Redis/BullMQ thật.
+- Verification:
+  - `pnpm typecheck`, `pnpm test` (15 pass) và `pnpm build` pass.
+  - Redis/PostgreSQL/Mailpit end-to-end chưa chạy do Docker daemon không khả
+    dụng trong environment hiện tại.

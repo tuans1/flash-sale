@@ -43,4 +43,13 @@ export interface EmailProvider {
   send(email: ProviderEmail): Promise<ProviderResult>;
 }
 
+export interface EmailJobData {
+  emailId: string;
+  correlationId: string;
+}
+
+export abstract class EmailJobProducer {
+  abstract enqueue(email: EmailJobData): Promise<void>;
+}
+
 export const EMAIL_PROVIDER = Symbol('EMAIL_PROVIDER');
